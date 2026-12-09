@@ -643,9 +643,10 @@ export function useTriggerSync() {
   useEffect(() => () => timers.current.forEach(clearTimeout), [])
 
   return useMutation({
-    mutationFn: triggerSync,
+    // The buttons are an explicit "get me new data" — ask Plaid to re-check banks too.
+    mutationFn: () => triggerSync(true),
     onSuccess: () => {
-      toast.success('Syncing… balances will update shortly.')
+      toast.success('Syncing… new bank transactions can take a few minutes to arrive.')
       const refresh = () => invalidateAfterSync(qc)
       timers.current = SYNC_REFRESH_DELAYS_MS.map((ms) => setTimeout(refresh, ms))
     },

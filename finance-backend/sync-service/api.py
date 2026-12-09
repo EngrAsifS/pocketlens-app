@@ -112,12 +112,15 @@ def _user_id_from_token(token: str) -> str:
 
 @app.post('/sync/trigger')
 def trigger_sync(background: BackgroundTasks,
-                 authorization: str = Header(None)):
+                 authorization: str = Header(None),
+                 refresh: bool = False):
     # Clients send the user's Supabase JWT → sync only that user.
     # (Scheduled full syncs run sync.py directly on the cron service.)
     if authorization:
         user_id = _user_id_from_token(authorization)
-        background.add_task(run_sync, user_id)
+        # refresh=true (manual Sync button only, not the on-open auto sync):
+        # also make Plaid re-check each bank now. Billed per call by Plaid.
+        background.add_task(run_sync, user_id, refresh)
     else:
         raise HTTPException(status_code=401, detail='Unauthorized')
     return {'status': 'ok'}

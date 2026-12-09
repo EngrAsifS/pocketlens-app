@@ -5,6 +5,7 @@ import traceback
 
 from plaid.exceptions import ApiException
 from plaid.model.accounts_get_request import AccountsGetRequest
+from plaid.model.transactions_refresh_request import TransactionsRefreshRequest
 from plaid.model.transactions_sync_request import TransactionsSyncRequest
 
 import vault
@@ -281,9 +282,32 @@ def _ensure_institution_branding(plaid, supabase, item):
                     extra={'institution': item.get('institution_name')})
 
 
-def run_sync(user_id: str = None):
+def request_plaid_refresh(plaid, item: dict) -> bool:
+    """Ask Plaid to check the bank for new transactions now (/transactions/refresh).
+
+    /transactions/sync only returns what Plaid has already pulled, and Plaid
+    polls each institution on its own schedule (1-4x/day; Wealthsimple often
+    lags). Refresh makes Plaid poll now; anything new arrives later through the
+    SYNC_UPDATES_AVAILABLE webhook, which re-runs the item sync. Plaid bills
+    each successful call, so only the manual Sync button asks for it.
+    Best-effort: a failure here must never block the normal sync."""
+    try:
+        plaid.transactions_refresh(TransactionsRefreshRequest(
+            access_token=vault.decrypt(item['access_token'])))
+        return True
+    except Exception:
+        logger.warning('plaid transactions refresh failed; continuing with normal sync',
+                       exc_info=True,
+                       extra={'institution': item.get('institution_name'),
+                              'plaid_item_id': item.get('plaid_item_id'),
+                              'user_id': item.get('user_id')})
+        return False
+
+
+def run_sync(user_id: str = None, force_refresh: bool = False):
     """Full sync. user_id=None (cron) syncs every user's items; a user_id
-    (app-triggered) syncs only that user's items."""
+    (app-triggered) syncs only that user's items. force_refresh also asks Plaid
+    to re-check each bank now (billed per call; manual Sync button only)."""
     supabase = get_supabase()
 
     log_id = _log_start(supabase, user_id)
@@ -320,6 +344,8 @@ def run_sync(user_id: str = None):
             try:
                 plaid = get_plaid_for_item(supabase, item)
                 _ensure_institution_branding(plaid, supabase, item)
+                if force_refresh:
+                    request_plaid_refresh(plaid, item)
                 sync_item(plaid, supabase, item, ctx_by_user[uid], stats, uid, refresh_balances=True)
             except Exception:
                 err = traceback.format_exc()

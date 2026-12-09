@@ -13,12 +13,14 @@ async function accessToken(): Promise<string> {
   return token
 }
 
-/** Kick off a Plaid sync for the signed-in user. Returns immediately (backend runs async). */
-export async function triggerSync(): Promise<void> {
+/** Kick off a Plaid sync for the signed-in user. Returns immediately (backend runs async).
+ *  `forceRefresh` (manual Sync button only) also makes Plaid re-check each bank now
+ *  instead of waiting for its own 1-4x/day poll. Plaid bills each refresh call. */
+export async function triggerSync(forceRefresh = false): Promise<void> {
   const token = await accessToken()
   // warmFetch rides out the backend's cold start — /sync/trigger only kicks off an
   // async job, so retrying a dropped/502 first hit is safe (see backend.ts).
-  const res = await warmFetch(`${BACKEND}/sync/trigger`, {
+  const res = await warmFetch(`${BACKEND}/sync/trigger${forceRefresh ? '?refresh=true' : ''}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   })
