@@ -8,6 +8,7 @@ import AccountsPage from '@/pages/AccountsPage'
 import ActivityPage from '@/pages/ActivityPage'
 import AllTransactionsPage from '@/pages/AllTransactionsPage'
 import BudgetsPage from '@/pages/BudgetsPage'
+import CashflowPage from '@/pages/CashflowPage'
 import DashboardPage from '@/pages/DashboardPage'
 import ExplorePage from '@/pages/ExplorePage'
 import RecurringChargesPage from '@/pages/RecurringChargesPage'
@@ -30,6 +31,7 @@ export const AppRouteTable = (
     <Route path="/recurring" element={<RecurringChargesPage />} />
     <Route path="/budgets" element={<BudgetsPage />} />
     <Route path="/explore" element={<ExplorePage />} />
+    <Route path="/cashflow" element={<CashflowPage />} />
     <Route path="/views" element={<Navigate to="/explore" replace />} />
     <Route path="/activity" element={<ActivityPage />} />
     {/* Reports removed — savings rate + spend-by graphs live on Budget now. */}

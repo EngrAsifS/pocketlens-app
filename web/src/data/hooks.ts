@@ -2,7 +2,7 @@
 // Keep's original int-id queryKeys.
 
 import { useCallback, useEffect, useRef } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 // Not React Query's useMutation directly: in demo mode this wrapper turns every write
 // into the sign-up prompt (demo/demoMutation.ts). Identical outside the demo.
 import { useMutation } from '@/demo/demoMutation'
@@ -329,6 +329,18 @@ export function useTransactionsMonth(month: Date) {
     queryFn: () => txns.fetchTransactions(month),
   })
 }
+/** Several months of transactions at once (Cash Flow page). One query per month on the
+ *  same cache key as useTransactionsMonth, so months the dashboard already loaded are
+ *  reused, and each request stays one month wide. */
+export function useTransactionsMonths(months: Date[]) {
+  return useQueries({
+    queries: months.map((month) => ({
+      queryKey: sbKeys.transactionsMonth(monthKey(month)),
+      queryFn: () => txns.fetchTransactions(month),
+    })),
+  })
+}
+
 /** Splits-aware spend per category for a month, from the `category_spend` view — the
  *  cross-client source of truth. Use this instead of fetching every month txn just to
  *  re-sum client-side (the old `domain.categorySpend` path). Returns rows sorted by

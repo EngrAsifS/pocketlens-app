@@ -27,6 +27,7 @@ import {
   netSpendMTD,
   netCashflowMTD,
 } from '@/lib/dashboard'
+import { monthParam } from '@/lib/cashflow'
 import { getGreeting } from '@/lib/greeting'
 import { CountUp } from '@/lib/motion'
 import { formatCurrency } from '@/lib/money'
@@ -268,13 +269,18 @@ export default function DashboardPage() {
                 hidden={hideAmounts}
               />
             </Link>
-            <StatCard
-              label="Monthly Net Cashflow"
-              amount={netCashflow}
-              isLoading={monthLoading}
-              icon="net"
-              hidden={hideAmounts}
-            />
+            <Link
+              to={`/cashflow?month=${monthParam(selectedMonth)}`}
+              className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              <StatCard
+                label="Monthly Net Cashflow"
+                amount={netCashflow}
+                isLoading={monthLoading}
+                icon="net"
+                hidden={hideAmounts}
+              />
+            </Link>
           </section>
 
           {/* Spend breakdown donut */}
