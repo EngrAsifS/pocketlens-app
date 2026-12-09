@@ -5,7 +5,7 @@
 //
 // Money convention (see lib/money.ts): amount > 0 = spend/out, amount < 0 = income/in.
 
-import { isTransferCategory, sumIncome, sumNetSpend, type Transaction } from '@/types/domain'
+import { isIncome, sumIncome, sumNetSpend, type Transaction } from '@/types/domain'
 
 /** One point in the hero net-cashflow sparkline. */
 export interface SparkPoint {
@@ -85,8 +85,9 @@ export function cumulativeSpend(txns: Transaction[]): CumulativeSpendPoint[] {
 export function cumulativeNetCashflow(txns: Transaction[]): SparkPoint[] {
   const byDay = new Map<string, number>()
   for (const t of counted(txns)) {
-    // Skip transfer-in/out legs: a self-deposit isn't cash earned, matching sumIncome.
-    if (t.amount < 0 && isTransferCategory(t)) continue
+    // Skip credits that aren't income (transfer legs), matching sumIncome. Reimbursement
+    // credits stay in: they net spend down, exactly as in netCashflowMTD.
+    if (t.amount < 0 && !t.is_reimbursement && !isIncome(t)) continue
     byDay.set(t.effective_date, (byDay.get(t.effective_date) ?? 0) + t.amount)
   }
   let running = 0

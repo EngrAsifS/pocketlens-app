@@ -9,6 +9,7 @@ import {
   scheduledTotal,
 } from './dashboard'
 import { makeTxn } from '@/test/factories'
+import type { Transaction } from '@/types/domain'
 
 describe('dashboard derivations', () => {
   it('sums income as the magnitude of credit rows (amount < 0)', () => {
@@ -85,6 +86,26 @@ describe('dashboard derivations', () => {
     expect(cumulativeNetCashflow(txns)).toEqual([
       { date: '2026-07-01', value: 2000 },
       { date: '2026-07-03', value: 1990 },
+    ])
+  })
+
+  it('counts a TRANSFER_IN credit the user categorized as income (e.g. payroll e-Transfer)', () => {
+    const txns = [
+      makeTxn({
+        id: 'payroll',
+        amount: -2500,
+        plaid_category: 'TRANSFER_IN',
+        categories: { kind: 'income' } as Transaction['categories'],
+        effective_date: '2026-07-01',
+      }),
+      makeTxn({ id: 'self', amount: -6000, plaid_category: 'TRANSFER_IN', effective_date: '2026-07-02' }),
+      makeTxn({ id: 'coffee', amount: 10, effective_date: '2026-07-03' }),
+    ]
+    expect(incomeMTD(txns)).toBe(2500)
+    expect(netCashflowMTD(txns)).toBe(2490)
+    expect(cumulativeNetCashflow(txns)).toEqual([
+      { date: '2026-07-01', value: 2500 },
+      { date: '2026-07-03', value: 2490 },
     ])
   })
 
