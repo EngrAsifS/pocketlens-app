@@ -1,4 +1,4 @@
-plaid-python>=14.0.0
+plaid-python>=14.0.0,<48  # 48.0 removed plaid.exceptions; unpin after migrating
 supabase>=2.0.0
 python-dotenv>=1.0.0
 fastapi>=0.110.0
