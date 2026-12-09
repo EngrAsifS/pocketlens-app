@@ -146,9 +146,17 @@ export function isTransferCategory(t: Transaction): boolean {
  *  Pass already-counted (non-excluded) rows.
  *  The single source of truth for the reimbursements totals contract. */
 export function sumIncome(txns: Transaction[]): number {
-  return txns
-    .filter((t) => t.amount < 0 && !t.is_reimbursement && !isTransferCategory(t))
-    .reduce((s, t) => s + Math.abs(t.amount), 0)
+  return txns.filter(isIncome).reduce((s, t) => s + Math.abs(t.amount), 0)
+}
+
+/** True when this row counts as income: a non-reimbursement credit that is either not a
+ *  Plaid transfer leg, OR that the user filed under an income-kind category. Plaid often
+ *  tags real Canadian income (payroll direct deposits, Interac e-Transfers) as
+ *  TRANSFER_IN; once the user categorizes it as income, their choice wins over Plaid's
+ *  guess. Real self-moves are still caught by exclude_from_totals (transfer detection). */
+export function isIncome(t: Transaction): boolean {
+  if (t.amount >= 0 || t.is_reimbursement) return false
+  return t.categories?.kind === 'income' || !isTransferCategory(t)
 }
 
 /** Month net spend = Σ positive spend (non-reimbursement) − Σ reimbursement credit
