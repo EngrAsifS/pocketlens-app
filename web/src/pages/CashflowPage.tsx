@@ -3,10 +3,12 @@
 // 2 / 3 / 5 years (current year to date). Bar or line chart, plus a table of income,
 // spending and net per period. Opened from the dashboard's "Monthly Net Cashflow" card.
 // Numbers use the dashboard's income / net-spend rules (lib/cashflow.ts).
+// Tap a bar / point (or a table row) to list that month's or year's transactions below.
+// In monthly view the arrows move by the whole selected range (1Y steps a year).
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
   Bar,
   CartesianGrid,
@@ -21,7 +23,9 @@ import {
 } from 'recharts'
 import { ErrorState } from '@/components/ErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useTransactionsMonths } from '@/data/hooks'
+import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
+import { useAccounts, useSetCategory, useTransactionsMonths } from '@/data/hooks'
+import { TransactionList } from '@/features/transactions/TransactionList'
 import {
   groupByYear,
   monthParam,
@@ -40,6 +44,7 @@ import {
 } from '@/lib/chartTooltip'
 import { formatCurrency } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import type { Transaction, UUID } from '@/types/domain'
 
 type View = 'monthly' | 'yearly'
 type ChartType = 'bar' | 'line'
@@ -92,6 +97,7 @@ export default function CashflowPage() {
   }
 
   const isLatest = endMonth.getTime() === thisMonth.getTime()
+  // Arrows move by the whole selected range: 1M steps a month, 6M six months, 1Y a year.
   function stepMonth(delta: number) {
     const d = new Date(endMonth.getFullYear(), endMonth.getMonth() + delta, 1)
     update({ month: monthParam(d > thisMonth ? thisMonth : d) })
@@ -112,15 +118,45 @@ export default function CashflowPage() {
     ...monthTotals(queries[i]?.data ?? []),
   }))
 
-  const rows: (CashflowTotals & { label: string; full: string })[] =
+  const rows: (CashflowTotals & { key: string; label: string; full: string })[] =
     view === 'monthly'
-      ? monthRows.map((r) => ({ ...r, label: MONTH_SHORT.format(r.month), full: MONTH_LONG.format(r.month) }))
+      ? monthRows.map((r) => ({
+          ...r,
+          key: monthParam(r.month),
+          label: MONTH_SHORT.format(r.month),
+          full: MONTH_LONG.format(r.month),
+        }))
       : groupByYear(monthRows).map((y) => ({
           ...y,
+          key: String(y.year),
           label: String(y.year),
           full: y.months < 12 ? `${y.year} (to date)` : String(y.year),
         }))
   const total = sumTotals(rows)
+
+  // Tapped period (a "yyyy-MM" month or "yyyy" year key). Cleared when it leaves the chart.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const selectedRow = rows.find((r) => r.key === selectedKey) ?? null
+  // Each month arrives newest-first; walk months newest-first so the list stays in order.
+  const selectedTxns: Transaction[] = []
+  if (selectedRow) {
+    for (let i = months.length - 1; i >= 0; i--) {
+      const k = monthParam(months[i])
+      if (k === selectedRow.key || k.slice(0, 4) === selectedRow.key) selectedTxns.push(...(queries[i]?.data ?? []))
+    }
+  }
+  const listRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (selectedKey) listRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }, [selectedKey])
+  function selectPeriod(key: string | undefined) {
+    if (key) setSelectedKey((cur) => (cur === key ? null : key))
+  }
+
+  const { data: accountsList = [] } = useAccounts()
+  const accountsById = useMemo(() => new Map(accountsList.map((a) => [a.id, a])), [accountsList])
+  const [pickTxn, setPickTxn] = useState<Transaction | null>(null)
+  const setCategory = useSetCategory()
 
   const periodText =
     view === 'monthly'
@@ -175,8 +211,8 @@ export default function CashflowPage() {
           <div className="flex items-center justify-between">
             <button
               type="button"
-              onClick={() => stepMonth(-1)}
-              aria-label="Previous month"
+              onClick={() => stepMonth(-monthRange)}
+              aria-label={monthRange === 1 ? 'Previous month' : `Back ${rangeLabel(monthRange)}`}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-container text-primary transition-colors hover:bg-surface-container-high"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -196,9 +232,9 @@ export default function CashflowPage() {
             </label>
             <button
               type="button"
-              onClick={() => stepMonth(1)}
+              onClick={() => stepMonth(monthRange)}
               disabled={isLatest}
-              aria-label="Next month"
+              aria-label={monthRange === 1 ? 'Next month' : `Forward ${rangeLabel(monthRange)}`}
               className={cn(
                 'flex h-8 w-8 items-center justify-center rounded-full bg-surface-container transition-colors',
                 isLatest ? 'cursor-not-allowed text-muted-foreground opacity-40' : 'text-primary hover:bg-surface-container-high',
@@ -235,7 +271,16 @@ export default function CashflowPage() {
             ) : (
               <div className="h-[min(40vh,320px)] min-h-[240px] w-full" aria-label="Net cash flow chart" role="img">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart key={`${view}-${chartType}`} data={rows} margin={{ top: 8, right: 12, left: 4, bottom: 8 }}>
+                  <ComposedChart
+                    key={`${view}-${chartType}`}
+                    data={rows}
+                    margin={{ top: 8, right: 12, left: 4, bottom: 8 }}
+                    onClick={(state) => {
+                      const i = state?.activeTooltipIndex
+                      if (typeof i === 'number') selectPeriod(rows[i]?.key)
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
                     <XAxis
                       dataKey="label"
@@ -263,7 +308,11 @@ export default function CashflowPage() {
                     {chartType === 'bar' ? (
                       <Bar dataKey="net" name="Net cash flow" isAnimationActive={false} maxBarSize={48} radius={[4, 4, 4, 4]}>
                         {rows.map((r) => (
-                          <Cell key={r.label} fill={r.net >= 0 ? 'hsl(var(--income))' : 'hsl(var(--destructive))'} />
+                          <Cell
+                            key={r.key}
+                            fill={r.net >= 0 ? 'hsl(var(--income))' : 'hsl(var(--destructive))'}
+                            fillOpacity={selectedKey && selectedKey !== r.key ? 0.45 : 1}
+                          />
                         ))}
                       </Bar>
                     ) : (
@@ -297,7 +346,15 @@ export default function CashflowPage() {
               </thead>
               <tbody>
                 {[...rows].reverse().map((r) => (
-                  <tr key={r.label} className="border-t border-border">
+                  <tr
+                    key={r.key}
+                    onClick={() => selectPeriod(r.key)}
+                    aria-selected={selectedKey === r.key}
+                    className={cn(
+                      'cursor-pointer border-t border-border transition-colors hover:bg-surface-container',
+                      selectedKey === r.key && 'bg-surface-container',
+                    )}
+                  >
                     <td className="px-2 py-2 text-foreground">{r.full}</td>
                     <td className="px-2 py-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.income)}</td>
                     <td className="px-2 py-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.spend)}</td>
@@ -309,8 +366,52 @@ export default function CashflowPage() {
               </tbody>
             </table>
           </section>
+
+          {/* Transactions for the tapped period */}
+          {selectedRow ? (
+            <section ref={listRef} className="scroll-mt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground">Transactions · {selectedRow.full}</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {selectedTxns.length} transaction{selectedTxns.length === 1 ? '' : 's'} · Net{' '}
+                    <span className={netColor(selectedRow.net)}>{formatCurrency(selectedRow.net)}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedKey(null)}
+                  aria-label="Close transactions"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-container text-primary transition-colors hover:bg-surface-container-high"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+              {selectedTxns.length === 0 ? (
+                <p className="card-surface p-5 text-sm text-muted-foreground">No transactions in this period.</p>
+              ) : (
+                <TransactionList transactions={selectedTxns} accounts={accountsById} onSelect={setPickTxn} />
+              )}
+            </section>
+          ) : (
+            !isLoading && (
+              <p className="text-center text-sm text-muted-foreground">
+                Tap a {view === 'monthly' ? 'month' : 'year'} on the chart or table to see its transactions.
+              </p>
+            )
+          )}
         </>
       )}
+
+      <CategoryPickerDialog
+        txn={pickTxn}
+        open={pickTxn != null}
+        onOpenChange={(o) => !o && setPickTxn(null)}
+        onPick={(cid: UUID | null) => {
+          if (pickTxn) setCategory.mutate({ txn: pickTxn, categoryId: cid })
+          setPickTxn(null)
+        }}
+      />
     </div>
   )
 }
