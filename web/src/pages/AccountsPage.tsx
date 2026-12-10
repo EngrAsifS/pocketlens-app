@@ -4,7 +4,7 @@
 // right) plus manual "separate" accounts. Terracotta/sage design system.
 
 import { useMemo, useState } from 'react'
-import { Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
+import { FileUp, Plus, RefreshCw, Trash2, Wallet } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -395,6 +395,18 @@ export default function AccountsPage() {
             hint={asOf ? `As of ${formatShortDate(asOf)}` : undefined}
             emphasis
           />
+          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          <Button
+            variant="outline"
+            className="h-10 shrink-0 gap-2 rounded-full border-border bg-card px-4 text-muted-foreground shadow-none hover:bg-surface-container-high hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            asChild
+          >
+            <Link to="/import">
+              <FileUp className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Import CSV</span>
+              <span className="sr-only sm:hidden">Import CSV</span>
+            </Link>
+          </Button>
           <Button
             variant="outline"
             className="h-10 shrink-0 gap-2 rounded-full border-border bg-card px-4 text-muted-foreground shadow-none hover:bg-surface-container-high hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -404,6 +416,7 @@ export default function AccountsPage() {
             <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} aria-hidden />
             {syncing ? 'Syncing…' : 'Sync'}
           </Button>
+          </div>
         </div>
 
         <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">

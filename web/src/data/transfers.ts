@@ -82,6 +82,25 @@ export async function linkTransfer(a: Transaction, b: Transaction): Promise<UUID
   return groupId
 }
 
+/** Mark a single transaction as a transfer with no matching leg in PocketLens (money to or
+ *  from an account the user hasn't linked or imported). Writes the same one-sided shape the
+ *  sync's detector uses, so it shows as a transfer, drops out of totals, and unlinks with
+ *  unlinkTransfer like any other group. Returns the group id. */
+export async function markOneSidedTransfer(txn: Transaction): Promise<UUID> {
+  const groupId = txn.transfer_group_id ?? crypto.randomUUID()
+  const { error } = await supabase
+    .from('transactions')
+    .update({
+      transfer_group_id: groupId,
+      transfer_kind: 'one_sided',
+      transfer_opt_out: false,
+      exclude_from_totals: true,
+    })
+    .eq('id', txn.id)
+  if (error) throw error
+  return groupId
+}
+
 /** Unlink an entire transfer group: clear the group, re-include the legs in totals
  *  (hidden legs stay excluded — hiding is orthogonal), and record the user's "not a
  *  transfer" so auto-detection never re-links them. Also the undo for a one-sided

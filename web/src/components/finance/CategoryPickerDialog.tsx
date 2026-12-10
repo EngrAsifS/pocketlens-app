@@ -28,7 +28,7 @@ export function CategoryPickerDialog({
   open: boolean
   onOpenChange: (o: boolean) => void
   onPick: (categoryId: UUID | null) => void
-  /** Called after the Hidden tile fires (hosts advance queues etc.). */
+  /** Called after the Exclude switch fires (hosts advance queues etc.). */
   onToggleHidden?: () => void
 }) {
   const { data: categories = [] } = useCategories()
@@ -215,6 +215,31 @@ export function CategoryPickerDialog({
                 />
               </label>
             )}
+            {/* Exclude (stored as `hidden`): keeps the txn and its category but drops it from
+                spending, income, budgets and cash flow. Picking a category re-includes it. */}
+            {txn && (
+              <label className="mb-1 flex items-start gap-3 rounded-lg bg-surface-container-low px-3 py-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-container-high text-muted-foreground">
+                  {txn.hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-foreground">Exclude from cash flow</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Keeps it in the list but leaves it out of spending, income, budgets and cash flow
+                  </span>
+                </span>
+                <Switch
+                  checked={txn.hidden}
+                  onCheckedChange={(on) => {
+                    setHidden.mutate({ txn, hidden: on })
+                    onOpenChange(false)
+                    onToggleHidden?.()
+                  }}
+                  aria-label="Exclude from cash flow"
+                  className="mt-0.5"
+                />
+              </label>
+            )}
             <div className="grid grid-cols-3 gap-3">
               {categories.map((c) => (
                 <button
@@ -237,25 +262,6 @@ export function CategoryPickerDialog({
                     <XCircle className="h-4 w-4" />
                   </div>
                   <span className="text-center text-xs leading-tight">None</span>
-                </button>
-              )}
-              {/* Hidden behaves like a bucket: keeps the txn (and its category) but drops
-                  it from totals. Picking a regular category on a hidden txn unhides it. */}
-              {txn && (
-                <button
-                  onClick={() => {
-                    setHidden.mutate({ txn, hidden: !txn.hidden })
-                    onOpenChange(false)
-                    onToggleHidden?.()
-                  }}
-                  className="flex flex-col items-center gap-1.5 rounded-xl p-2 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-container-high text-muted-foreground">
-                    {txn.hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                  </div>
-                  <span className="text-center text-xs leading-tight">
-                    {txn.hidden ? 'Unhide' : 'Hidden'}
-                  </span>
                 </button>
               )}
               <button

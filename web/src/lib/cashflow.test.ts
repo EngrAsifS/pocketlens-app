@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  filterCashflowTxns,
   groupByYear,
+  monthsBetween,
+  periodTotals,
   monthParam,
   monthTotals,
   monthsEnding,
@@ -53,5 +56,33 @@ describe('cashflow history', () => {
     expect(parseMonthParam('2026-13')).toBeNull()
     expect(parseMonthParam('nope')).toBeNull()
     expect(parseMonthParam(null)).toBeNull()
+  })
+})
+
+describe('cash flow filters', () => {
+  it('filters by account set and inclusive date bounds', () => {
+    const txns = [
+      makeTxn({ id: 'a', account_id: 'acc1', effective_date: '2026-01-01' }),
+      makeTxn({ id: 'b', account_id: 'acc2', effective_date: '2026-01-15' }),
+      makeTxn({ id: 'c', account_id: 'acc1', effective_date: '2026-02-01' }),
+    ]
+    expect(filterCashflowTxns(txns, { accountIds: new Set(['acc1']) }).map((t) => t.id)).toEqual(['a', 'c'])
+    expect(filterCashflowTxns(txns, { from: '2026-01-01', to: '2026-01-31' }).map((t) => t.id)).toEqual(['a', 'b'])
+    expect(filterCashflowTxns(txns, { accountIds: new Set() }).length).toBe(3)
+  })
+
+  it('counts transfers as raw cash in / out but still drops excluded rows', () => {
+    const txns = [
+      makeTxn({ amount: 100 }),
+      makeTxn({ amount: -500, exclude_from_totals: true, transfer_group_id: 'g' }),
+      makeTxn({ amount: 40, hidden: true, exclude_from_totals: true }),
+    ]
+    expect(periodTotals(txns, true)).toEqual({ income: 500, spend: 100, net: 400 })
+    expect(periodTotals(txns, false)).toEqual({ income: 0, spend: 100, net: -100 })
+  })
+
+  it('lists the months between two dates', () => {
+    const ms = monthsBetween(new Date(2025, 10, 20), new Date(2026, 1, 3))
+    expect(ms.map((d) => `${d.getFullYear()}-${d.getMonth() + 1}`)).toEqual(['2025-11', '2025-12', '2026-1', '2026-2'])
   })
 })

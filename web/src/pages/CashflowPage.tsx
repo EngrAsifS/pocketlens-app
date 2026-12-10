@@ -1,14 +1,16 @@
-// Cash Flow — net cash flow history. Monthly view: any month, with a 1 / 2 / 3 / 4 / 5 /
-// 6 / 12 / 24 month range ending at it. Yearly view: calendar-year totals for the last
-// 2 / 3 / 5 years (current year to date). Bar or line chart, plus a table of income,
-// spending and net per period. Opened from the dashboard's "Monthly Net Cashflow" card.
+// Cash Flow — cash in, cash out and net per period. Monthly view: any month, with a 1 / 2 /
+// 3 / 4 / 5 / 6 / 12 / 24 month range ending at it. Yearly view: calendar-year totals for the
+// last 2 / 3 / 5 / 10 years (current year to date). Custom view: any from / to dates.
+// Every view can be narrowed to one or several accounts, and can count transfers as real
+// cash movement (useful for a single account's in / out). Bar or line chart, plus a table
+// per period. Opened from the dashboard's "Monthly Net Cashflow" card.
 // Numbers use the dashboard's income / net-spend rules (lib/cashflow.ts).
 // Tap a bar / point (or a table row) to list that month's or year's transactions below.
 // In monthly view the arrows move by the whole selected range (1Y steps a year).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Wallet, X } from 'lucide-react'
 import {
   Bar,
   CartesianGrid,
@@ -23,16 +25,29 @@ import {
 } from 'recharts'
 import { ErrorState } from '@/components/ErrorState'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
 import { useAccounts, useSetCategory, useTransactionsMonths } from '@/data/hooks'
 import { TransactionList } from '@/features/transactions/TransactionList'
 import {
+  dayParam,
+  filterCashflowTxns,
   groupByYear,
   monthParam,
-  monthTotals,
+  monthsBetween,
   monthsEnding,
   monthsForYears,
+  parseDayParam,
   parseMonthParam,
+  periodTotals,
   sumTotals,
   type CashflowTotals,
   type MonthCashflow,
@@ -46,11 +61,17 @@ import { formatCurrency } from '@/lib/money'
 import { cn } from '@/lib/utils'
 import type { Transaction, UUID } from '@/types/domain'
 
-type View = 'monthly' | 'yearly'
+type View = 'monthly' | 'yearly' | 'custom'
 type ChartType = 'bar' | 'line'
 
 const MONTH_RANGES = [1, 2, 3, 4, 5, 6, 12, 24] as const
-const YEAR_RANGES = [2, 3, 5] as const
+const YEAR_RANGES = [2, 3, 5, 10] as const
+const VIEWS: { id: View; label: string }[] = [
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'yearly', label: 'Yearly' },
+  { id: 'custom', label: 'Custom' },
+]
+const DAY_LONG = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
 const MONTH_LONG = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 const MONTH_SHORT = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit' })
@@ -83,7 +104,22 @@ export default function CashflowPage() {
   const today = useMemo(() => new Date(), [])
   const thisMonth = useMemo(() => new Date(today.getFullYear(), today.getMonth(), 1), [today])
 
-  const view: View = params.get('view') === 'yearly' ? 'yearly' : 'monthly'
+  const viewParam = params.get('view')
+  const view: View = viewParam === 'yearly' || viewParam === 'custom' ? viewParam : 'monthly'
+  // Custom range: inclusive from / to days (default: start of the month two months back → today).
+  const todayStr = dayParam(today)
+  const defaultFrom = dayParam(new Date(today.getFullYear(), today.getMonth() - 2, 1))
+  let fromDay = parseDayParam(params.get('from')) ?? defaultFrom
+  let toDay = parseDayParam(params.get('to')) ?? todayStr
+  if (toDay > todayStr) toDay = todayStr
+  if (fromDay > toDay) [fromDay, toDay] = [toDay, fromDay]
+  // Account filter (comma-separated ids; empty = all) and the transfers switch.
+  const accountParam = params.get('accounts') ?? ''
+  const accountIds = useMemo(
+    () => new Set(accountParam.split(',').filter(Boolean)),
+    [accountParam],
+  )
+  const includeTransfers = params.get('transfers') === '1'
   const endParam = parseMonthParam(params.get('month'))
   const endMonth = endParam && endParam <= thisMonth ? endParam : thisMonth
   const monthRange = MONTH_RANGES.find((n) => String(n) === params.get('range')) ?? 6
@@ -92,7 +128,10 @@ export default function CashflowPage() {
 
   function update(patch: Record<string, string>) {
     const next = new URLSearchParams(params)
-    for (const [k, v] of Object.entries(patch)) next.set(k, v)
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === '') next.delete(k)
+      else next.set(k, v)
+    }
     setParams(next, { replace: true })
   }
 
@@ -104,22 +143,38 @@ export default function CashflowPage() {
   }
 
   const months = useMemo(
-    () => (view === 'monthly' ? monthsEnding(endMonth, monthRange) : monthsForYears(today, yearRange)),
+    () =>
+      view === 'monthly'
+        ? monthsEnding(endMonth, monthRange)
+        : view === 'yearly'
+          ? monthsForYears(today, yearRange)
+          : monthsBetween(new Date(`${fromDay}T00:00:00`), new Date(`${toDay}T00:00:00`)),
     // endMonth is rebuilt each render; key on its timestamp.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [view, endMonth.getTime(), monthRange, yearRange, today],
+    [view, endMonth.getTime(), monthRange, yearRange, today, fromDay, toDay],
   )
-  const queries = useTransactionsMonths(months)
+  // Excluded rows are fetched too: they're needed when transfers count, and listing them
+  // (marked Transfer / Excluded) lets you re-include one from here.
+  const queries = useTransactionsMonths(months, { includeExcluded: true })
   const isLoading = queries.some((q) => q.isLoading)
   const failed = queries.find((q) => q.isError)
 
+  const filter = useMemo(
+    () => ({
+      accountIds,
+      from: view === 'custom' ? fromDay : null,
+      to: view === 'custom' ? toDay : null,
+    }),
+    [accountIds, view, fromDay, toDay],
+  )
+  const monthTxns = months.map((_, i) => filterCashflowTxns(queries[i]?.data ?? [], filter))
   const monthRows: MonthCashflow[] = months.map((month, i) => ({
     month,
-    ...monthTotals(queries[i]?.data ?? []),
+    ...periodTotals(monthTxns[i], includeTransfers),
   }))
 
   const rows: (CashflowTotals & { key: string; label: string; full: string })[] =
-    view === 'monthly'
+    view !== 'yearly'
       ? monthRows.map((r) => ({
           ...r,
           key: monthParam(r.month),
@@ -142,7 +197,7 @@ export default function CashflowPage() {
   if (selectedRow) {
     for (let i = months.length - 1; i >= 0; i--) {
       const k = monthParam(months[i])
-      if (k === selectedRow.key || k.slice(0, 4) === selectedRow.key) selectedTxns.push(...(queries[i]?.data ?? []))
+      if (k === selectedRow.key || k.slice(0, 4) === selectedRow.key) selectedTxns.push(...monthTxns[i])
     }
   }
   const listRef = useRef<HTMLElement>(null)
@@ -155,6 +210,19 @@ export default function CashflowPage() {
 
   const { data: accountsList = [] } = useAccounts()
   const accountsById = useMemo(() => new Map(accountsList.map((a) => [a.id, a])), [accountsList])
+  const selectedAccounts = accountsList.filter((a) => accountIds.has(a.id))
+  const accountsLabel =
+    selectedAccounts.length === 0
+      ? 'All accounts'
+      : selectedAccounts.length === 1
+        ? selectedAccounts[0].name
+        : `${selectedAccounts.length} accounts`
+  function toggleAccount(id: UUID, on: boolean) {
+    const next = new Set(accountIds)
+    if (on) next.add(id)
+    else next.delete(id)
+    update({ accounts: [...next].join(',') })
+  }
   const [pickTxn, setPickTxn] = useState<Transaction | null>(null)
   const setCategory = useSetCategory()
 
@@ -163,14 +231,17 @@ export default function CashflowPage() {
       ? monthRange === 1
         ? MONTH_LONG.format(endMonth)
         : `${MONTH_LONG.format(months[0])} – ${MONTH_LONG.format(endMonth)}`
-      : `${months[0].getFullYear()} – ${today.getFullYear()} (to date)`
+      : view === 'yearly'
+        ? `${months[0].getFullYear()} – ${today.getFullYear()} (to date)`
+        : `${DAY_LONG.format(new Date(`${fromDay}T00:00:00`))} – ${DAY_LONG.format(new Date(`${toDay}T00:00:00`))}`
 
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 sm:p-6">
       <div>
         <h1 className="text-2xl font-semibold text-foreground">Cash flow</h1>
         <p className="text-sm text-muted-foreground">
-          Net cash flow is income minus spending. Positive means you earned more than you spent.
+          Cash in minus cash out, for any period and any accounts. Positive means more came in
+          than went out.
         </p>
       </div>
 
@@ -178,9 +249,9 @@ export default function CashflowPage() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex gap-2" role="group" aria-label="View">
-            {(['monthly', 'yearly'] as const).map((v) => (
-              <button key={v} type="button" aria-pressed={view === v} onClick={() => update({ view: v })} className={chip(view === v)}>
-                {v === 'monthly' ? 'Monthly' : 'Yearly'}
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" aria-pressed={view === v.id} onClick={() => update({ view: v.id })} className={chip(view === v.id)}>
+                {v.label}
               </button>
             ))}
           </div>
@@ -193,6 +264,71 @@ export default function CashflowPage() {
           </div>
         </div>
 
+        {/* Accounts + transfers */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Accounts: ${accountsLabel}`}
+                className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Wallet className="h-4 w-4 text-muted-foreground" aria-hidden />
+                <span className="max-w-[14rem] truncate">{accountsLabel}</span>
+                <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80 overflow-y-auto">
+              <DropdownMenuItem onSelect={() => update({ accounts: '' })}>All accounts</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {accountsList.map((a) => (
+                <DropdownMenuCheckboxItem
+                  key={a.id}
+                  checked={accountIds.has(a.id)}
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={(v) => toggleAccount(a.id, v === true)}
+                >
+                  {a.name}
+                  {a.mask ? <span className="ml-1 text-muted-foreground">··{a.mask}</span> : null}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Switch
+              checked={includeTransfers}
+              onCheckedChange={(on) => update({ transfers: on ? '1' : '' })}
+              aria-label="Count transfers"
+            />
+            Count transfers
+          </label>
+        </div>
+
+        {view === 'custom' ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+            <label className="flex items-center gap-2">
+              From
+              <input
+                type="date"
+                value={fromDay}
+                max={toDay}
+                onChange={(e) => e.target.value && update({ view: 'custom', from: e.target.value })}
+                className="rounded-md border border-border bg-card px-2 py-1 text-foreground"
+              />
+            </label>
+            <label className="flex items-center gap-2">
+              To
+              <input
+                type="date"
+                value={toDay}
+                min={fromDay}
+                max={todayStr}
+                onChange={(e) => e.target.value && update({ view: 'custom', to: e.target.value })}
+                className="rounded-md border border-border bg-card px-2 py-1 text-foreground"
+              />
+            </label>
+          </div>
+        ) : (
         <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Range">
           {view === 'monthly'
             ? MONTH_RANGES.map((n) => (
@@ -206,6 +342,7 @@ export default function CashflowPage() {
                 </button>
               ))}
         </div>
+        )}
 
         {view === 'monthly' && (
           <div className="flex items-center justify-between">
@@ -259,8 +396,11 @@ export default function CashflowPage() {
               <p className={cn('text-3xl font-bold tabular-nums', netColor(total.net))}>{formatCurrency(total.net)}</p>
             )}
             <p className="text-sm text-muted-foreground">
-              Net cash flow · Income {isLoading ? '…' : formatCurrency(total.income)} · Spending{' '}
+              Net cash flow · Cash in {isLoading ? '…' : formatCurrency(total.income)} · Cash out{' '}
               {isLoading ? '…' : formatCurrency(total.spend)}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {accountsLabel} · {includeTransfers ? 'Transfers counted as cash in / out' : 'Transfers and excluded transactions left out'}
             </p>
           </section>
 
@@ -338,9 +478,9 @@ export default function CashflowPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-muted-foreground">
-                  <th className="px-2 py-2 font-medium">{view === 'monthly' ? 'Month' : 'Year'}</th>
-                  <th className="px-2 py-2 text-right font-medium">Income</th>
-                  <th className="px-2 py-2 text-right font-medium">Spending</th>
+                  <th className="px-2 py-2 font-medium">{view === 'yearly' ? 'Year' : 'Month'}</th>
+                  <th className="px-2 py-2 text-right font-medium">Cash in</th>
+                  <th className="px-2 py-2 text-right font-medium">Cash out</th>
                   <th className="px-2 py-2 text-right font-medium">Net</th>
                 </tr>
               </thead>
@@ -396,7 +536,7 @@ export default function CashflowPage() {
           ) : (
             !isLoading && (
               <p className="text-center text-sm text-muted-foreground">
-                Tap a {view === 'monthly' ? 'month' : 'year'} on the chart or table to see its transactions.
+                Tap a {view === 'yearly' ? 'year' : 'month'} on the chart or table to see its transactions.
               </p>
             )
           )}

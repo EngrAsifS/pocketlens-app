@@ -109,7 +109,7 @@ export function TransactionList({
                       ) : isTransfer(t) ? (
                         <span>Transfer</span>
                       ) : t.hidden ? (
-                        <span>Hidden</span>
+                        <span>Excluded</span>
                       ) : hasSplits(t) ? (
                         <>
                           <span>Split</span>

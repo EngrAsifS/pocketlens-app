@@ -43,6 +43,7 @@ import {
 import { useDebouncedValue } from '@/hooks/use-debounce'
 import { SEARCH_LIMIT, uncategorizedSameMerchant } from '@/data/transactions'
 import { formatCurrency } from '@/lib/money'
+import { TagGlyph } from '@/components/finance/TagChip'
 import { downloadCsv, transactionsToCsv } from '@/lib/exportCsv'
 import { formatMonthLabel } from '@/lib/dates'
 import { cn } from '@/lib/utils'
@@ -496,7 +497,10 @@ export default function AllTransactionsPage() {
                           })
                         }
                       >
-                        {t.name}
+                        <span className="inline-flex items-center gap-1.5" style={{ color: t.color }}>
+                          <TagGlyph tag={t} />
+                        </span>
+                        <span className="ml-1.5">{t.name}</span>
                       </DropdownMenuCheckboxItem>
                     ))}
                   </>

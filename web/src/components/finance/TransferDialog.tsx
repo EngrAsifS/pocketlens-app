@@ -4,7 +4,7 @@
 
 import { useMemo } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { useAccountsWithBalance, useLinkTransfer, useTransferCandidates, useTransferGroupLegs, useUnlinkTransfer } from '@/data/hooks'
+import { useAccountsWithBalance, useLinkTransfer, useMarkOneSidedTransfer, useTransferCandidates, useTransferGroupLegs, useUnlinkTransfer } from '@/data/hooks'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Amount } from './Amount'
@@ -26,6 +26,7 @@ export function TransferDialog({
   const { data: candidates = [], isLoading } = useTransferCandidates(linked ? null : txn)
   const link = useLinkTransfer()
   const unlink = useUnlinkTransfer()
+  const markOneSided = useMarkOneSidedTransfer()
 
   // When already linked, fetch all legs so we can show the from→to route.
   const { data: groupLegs } = useTransferGroupLegs(linked ? txn.transfer_group_id : null)
@@ -41,6 +42,9 @@ export function TransferDialog({
 
   function doLink(other: Transaction) {
     link.mutate({ a: txn, b: other }, { onSuccess: () => onOpenChange(false) })
+  }
+  function doMarkOneSided() {
+    markOneSided.mutate(txn, { onSuccess: () => onOpenChange(false) })
   }
   function doUnlink() {
     if (txn.transfer_group_id)
@@ -115,6 +119,25 @@ export function TransferDialog({
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {!linked && (
+          <div className="rounded-lg border border-dashed border-outline-variant px-3 py-2.5">
+            <p className="text-sm font-medium text-foreground">Other side isn&rsquo;t in PocketLens?</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Mark just this transaction as a transfer (e.g. to an account you haven&rsquo;t linked).
+              It stays in the list but leaves spending, income and cash flow.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2 rounded-full"
+              onClick={doMarkOneSided}
+              disabled={markOneSided.isPending}
+            >
+              Mark as transfer only
+            </Button>
           </div>
         )}
 

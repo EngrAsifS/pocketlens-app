@@ -10,7 +10,8 @@ import {
   useToggleTransactionTag,
   useUpsertTag,
 } from '@/data/hooks'
-import { TAG_PALETTE } from '@/lib/tagColors'
+import { nextTagColor } from '@/lib/tagColors'
+import { TagGlyph } from './TagChip'
 import { txnTags, type Transaction } from '@/types/domain'
 
 // Caller keys this by txn.id, so the initial attached-set is seeded once per transaction.
@@ -50,8 +51,7 @@ export function TxnTagEditor({ txn }: { txn: Transaction }) {
   async function createAndAttach() {
     const name = newName.trim()
     if (!name) return
-    const color = TAG_PALETTE[tags.length % TAG_PALETTE.length]
-    const tag = await upsert.mutateAsync({ name, color })
+    const tag = await upsert.mutateAsync({ name, color: nextTagColor(tags.length) })
     setNewName('')
     toggleTag(tag.id)
   }
@@ -69,13 +69,15 @@ export function TxnTagEditor({ txn }: { txn: Transaction }) {
               key={t.id}
               type="button"
               onClick={() => toggleTag(t.id)}
-              className="rounded-full border px-2 py-0.5 text-xs font-medium transition"
+              aria-pressed={on}
+              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition"
               style={
                 on
-                  ? { backgroundColor: `${t.color}22`, color: t.color, borderColor: t.color }
-                  : { color: t.color, borderColor: 'hsl(var(--border))' }
+                  ? { backgroundColor: t.color, color: '#fff', borderColor: t.color }
+                  : { backgroundColor: `${t.color}14`, color: t.color, borderColor: `${t.color}55` }
               }
             >
+              <TagGlyph tag={on ? { ...t, color: '#fff' } : t} />
               {t.name}
             </button>
           )

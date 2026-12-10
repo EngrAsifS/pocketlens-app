@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowLeft, Trash2 } from 'lucide-react'
+import { ArrowLeft, FileUp, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -123,6 +123,17 @@ export default function AccountDetailPage() {
           <Link to="/accounts">
             <ArrowLeft className="h-4 w-4 mr-2" />
             Balances
+          </Link>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mb-6 ml-2 gap-2 rounded-full"
+          asChild
+        >
+          <Link to={`/import?account=${account.id}`}>
+            <FileUp className="h-4 w-4" aria-hidden />
+            Import CSV
           </Link>
         </Button>
 

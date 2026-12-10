@@ -54,6 +54,20 @@ describe('parseAmount', () => {
   })
 })
 
+describe('parseDate (more formats)', () => {
+  it('reads month names, compact and ISO-with-time dates', () => {
+    expect(parseDate('Jan 15, 2024')).toBe('2024-01-15')
+    expect(parseDate('15 Jan 2024')).toBe('2024-01-15')
+    expect(parseDate('15-Jan-24')).toBe('2024-01-15')
+    expect(parseDate('September 3 2019')).toBe('2019-09-03')
+    expect(parseDate('20240115')).toBe('2024-01-15')
+    expect(parseDate('2024-01-15T10:30:00Z')).toBe('2024-01-15')
+  })
+  it('reads day-first when asked', () => {
+    expect(parseDate('03/04/2021', { dayFirst: true })).toBe('2021-04-03')
+  })
+})
+
 describe('parseDate', () => {
   it('accepts ISO', () => {
     expect(parseDate('2026-01-02')).toBe('2026-01-02')

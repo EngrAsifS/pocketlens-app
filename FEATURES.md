@@ -20,6 +20,10 @@ What PocketLens does, grouped by area.
   contributions.
 - Net worth over time chart from daily snapshots.
 - Quick incremental sync (cursor delta) and a full 730-day re-import (rate-limited by a cooldown).
+- CSV statement import for any chequing, savings, credit, investment or loan account, as far
+  back as the file goes: into a linked account (only rows older than its existing history, by
+  default) or a new manual account. Handles headerless exports, signed or debit/credit
+  columns, many date formats; re-importing the same file adds nothing.
 - Real-time updates via Plaid webhooks, with a daily cron as safety net plus a drift reconciler.
 
 ## Transactions
@@ -30,16 +34,26 @@ What PocketLens does, grouped by area.
 - Auto-categorization: per-merchant learned memory plus keyword rules with optional money
   direction and amount conditions; one-click auto-categorize of everything uncategorized.
 - Tags: create, attach/detach, filter by tag; tag→category rules that set a category on attach.
+  24-color palette plus custom colors, and an optional icon per tag.
 - Transaction splits across multiple categories (splits sum to the transaction amount).
 - Transfers: automatic detection of paired legs across accounts (bank↔bank, bank↔brokerage),
-  one-sided external moves, manual link/unlink, and suggestion cards for fuzzy matches. Transfer
+  one-sided external moves, manual link/unlink, manual "transfer only" marking when the other
+  account isn't in PocketLens, and suggestion cards for fuzzy matches. Transfer
   legs are excluded from spend/income totals.
 - Reimbursements (contra-expense): flag an incoming credit to offset a category's spend rather
   than count as income; card refunds on credit/loan accounts are auto-flagged.
-- Hidden transactions: keep a row but drop it from totals and the categorize queue.
+- Exclude from cash flow (stored as hidden): keep a row but drop it from totals, cash flow and
+  the categorize queue.
 - Recurring-charge detection (cadence + consistent amount) with confirm / ignore / remove and
   per-series bulk categorize.
 - CSV export of the current transaction view.
+
+## Cash flow
+
+- Cash in, cash out and net per month or year, or for any custom from/to dates.
+- Narrow to one account or any set of accounts; optionally count transfers as real cash
+  movement (an account's true in/out).
+- Tap a period to list its transactions.
 
 ## Budgets
 
