@@ -1,13 +1,17 @@
-// Create / rename / recolor / delete tags. Rename saves on blur or Enter; the color
-// swatch cycles the palette. Deleting a tag cascades its transaction_tags rows.
+// Create / rename / restyle / delete tags. Rename saves on blur or Enter; the swatch opens
+// a style picker (24-color palette, custom color, optional icon). Deleting a tag cascades
+// its transaction_tags rows.
 // Terracotta/sage recipe.
 
 import { useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Ban, Check, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useDeleteTag, useTags, useUpsertTag } from '@/data/hooks'
-import { TAG_PALETTE } from '@/lib/tagColors'
+import { TAG_PALETTE, nextTagColor } from '@/lib/tagColors'
+import { IconPicker } from './IconPicker'
+import { TagGlyph } from './TagChip'
 import type { Tag } from '@/types/domain'
 
 const inputClass =
@@ -31,17 +35,21 @@ export function ManageTagsDialog({
     upsert.mutate({ id: tag.id, name: trimmed, color: tag.color })
   }
 
-  function cycleColor(tag: Tag) {
-    const i = TAG_PALETTE.indexOf(tag.color)
-    const color = TAG_PALETTE[(i + 1) % TAG_PALETTE.length]
-    upsert.mutate({ id: tag.id, name: tag.name, color })
+  function restyle(tag: Tag, patch: { color?: string; icon?: string | null }) {
+    // Only send `icon` when it changes, so color edits keep working even before the
+    // tag-icons migration is applied.
+    upsert.mutate({
+      id: tag.id,
+      name: tag.name,
+      color: patch.color ?? tag.color,
+      ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
+    })
   }
 
   function addTag() {
     const name = newName.trim()
     if (!name) return
-    const color = TAG_PALETTE[tags.length % TAG_PALETTE.length]
-    upsert.mutate({ name, color })
+    upsert.mutate({ name, color: nextTagColor(tags.length) })
     setNewName('')
   }
 
@@ -59,18 +67,7 @@ export function ManageTagsDialog({
           )}
           {tags.map((t) => (
             <div key={t.id} className="flex items-center gap-2 rounded-lg p-1">
-              <button
-                type="button"
-                onClick={() => cycleColor(t)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-surface-variant focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card motion-reduce:transition-none"
-                aria-label={`Change color of ${t.name}`}
-              >
-                <span
-                  aria-hidden
-                  className="h-5 w-5 rounded-full border border-outline-variant/60"
-                  style={{ backgroundColor: t.color }}
-                />
-              </button>
+              <TagStylePicker tag={t} onChange={(patch) => restyle(t, patch)} />
               <input
                 defaultValue={t.name}
                 aria-label={`Rename ${t.name}`}
@@ -111,5 +108,78 @@ export function ManageTagsDialog({
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Swatch button that opens the tag's style picker: palette, custom color, and icon. */
+function TagStylePicker({
+  tag,
+  onChange,
+}: {
+  tag: Tag
+  onChange: (patch: { color?: string; icon?: string | null }) => void
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card motion-reduce:transition-none"
+          style={{ backgroundColor: `${tag.color}26`, color: tag.color }}
+          aria-label={`Change color and icon of ${tag.name}`}
+        >
+          {tag.icon ? (
+            <TagGlyph tag={tag} className="h-4 w-4" />
+          ) : (
+            <span aria-hidden className="h-5 w-5 rounded-full" style={{ backgroundColor: tag.color }} />
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 space-y-3" align="start">
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Color</p>
+          <div className="grid grid-cols-8 gap-1.5">
+            {TAG_PALETTE.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => onChange({ color: c })}
+                aria-label={`Color ${c}`}
+                aria-pressed={tag.color.toLowerCase() === c.toLowerCase()}
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-outline-variant/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                style={{ backgroundColor: c }}
+              >
+                {tag.color.toLowerCase() === c.toLowerCase() && <Check aria-hidden className="h-3.5 w-3.5 text-white" />}
+              </button>
+            ))}
+          </div>
+          <label className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+            Custom
+            <input
+              type="color"
+              value={tag.color}
+              onChange={(e) => onChange({ color: e.target.value.toUpperCase() })}
+              className="h-7 w-10 cursor-pointer rounded border border-border bg-card"
+              aria-label="Custom color"
+            />
+          </label>
+        </div>
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Icon</p>
+            {tag.icon && (
+              <button
+                type="button"
+                onClick={() => onChange({ icon: null })}
+                className="flex items-center gap-1 text-xs font-medium text-primary hover:opacity-80"
+              >
+                <Ban aria-hidden className="h-3 w-3" /> No icon
+              </button>
+            )}
+          </div>
+          <IconPicker value={tag.icon} color={tag.color} onSelect={(icon) => onChange({ icon })} />
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }

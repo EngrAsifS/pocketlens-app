@@ -30,6 +30,8 @@ export interface Tag {
   id: UUID
   name: string
   color: string // hex, e.g. "#8E8E93"
+  /** Optional SF Symbol name (same set as category icons); null = plain chip. */
+  icon?: string | null
   created_at?: string | null
 }
 

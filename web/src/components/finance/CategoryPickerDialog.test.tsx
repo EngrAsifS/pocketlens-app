@@ -57,7 +57,7 @@ describe('<CategoryPickerDialog>', () => {
     expect(onPick).toHaveBeenCalledWith(null)
   })
 
-  it('"Hidden" tile hides the txn, closes, and notifies without onPick', async () => {
+  it('"Exclude from cash flow" switch excludes the txn, closes, and notifies without onPick', async () => {
     setHiddenMutate.mockClear()
     const onPick = vi.fn()
     const onOpenChange = vi.fn()
@@ -72,7 +72,7 @@ describe('<CategoryPickerDialog>', () => {
         onToggleHidden={onToggleHidden}
       />,
     )
-    await userEvent.click(screen.getByText('Hidden'))
+    await userEvent.click(screen.getByLabelText('Exclude from cash flow'))
     expect(setHiddenMutate).toHaveBeenCalledWith({ txn, hidden: true })
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(onToggleHidden).toHaveBeenCalled()
@@ -93,13 +93,14 @@ describe('<CategoryPickerDialog>', () => {
     expect(onPick).toHaveBeenCalledWith('cat-new')
   })
 
-  it('shows "Unhide" for a hidden txn and unhides', async () => {
+  it('turning the Exclude switch off re-includes an excluded txn', async () => {
     setHiddenMutate.mockClear()
     const txn = makeTxn({ hidden: true })
     render(
       <CategoryPickerDialog txn={txn} open onOpenChange={() => {}} onPick={() => {}} />,
     )
-    await userEvent.click(screen.getByText('Unhide'))
+    expect(screen.getByLabelText('Exclude from cash flow')).toBeChecked()
+    await userEvent.click(screen.getByLabelText('Exclude from cash flow'))
     expect(setHiddenMutate).toHaveBeenCalledWith({ txn, hidden: false })
   })
 

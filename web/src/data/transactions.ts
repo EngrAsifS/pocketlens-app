@@ -406,6 +406,21 @@ export async function importTransactions(
   return { inserted, duplicates: rows.length - inserted }
 }
 
+/** Date of the account's oldest transaction (yyyy-MM-dd), or null when it has none. The
+ *  CSV importer only adds rows older than this by default, so a statement that overlaps
+ *  synced history can't double-count. */
+export async function fetchEarliestTransactionDate(accountId: UUID): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('date')
+    .eq('account_id', accountId)
+    .order('date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw error
+  return (data as { date: string } | null)?.date ?? null
+}
+
 /** Spend total per category for a month (amount > 0 only; splits-aware). Reads the
  *  `category_spend` view — the single source of truth shared with iOS — instead of
  *  recomputing client-side. Semantics live in the view (migration

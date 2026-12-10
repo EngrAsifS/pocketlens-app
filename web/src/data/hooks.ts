@@ -332,11 +332,14 @@ export function useTransactionsMonth(month: Date) {
 /** Several months of transactions at once (Cash Flow page). One query per month on the
  *  same cache key as useTransactionsMonth, so months the dashboard already loaded are
  *  reused, and each request stays one month wide. */
-export function useTransactionsMonths(months: Date[]) {
+export function useTransactionsMonths(months: Date[], opts: { includeExcluded?: boolean } = {}) {
+  const all = opts.includeExcluded === true
   return useQueries({
     queries: months.map((month) => ({
-      queryKey: sbKeys.transactionsMonth(monthKey(month)),
-      queryFn: () => txns.fetchTransactions(month),
+      queryKey: all
+        ? sbKeys.transactionsMonthAll(monthKey(month))
+        : sbKeys.transactionsMonth(monthKey(month)),
+      queryFn: () => txns.fetchTransactions(month, { includeExcluded: all }),
     })),
   })
 }
@@ -838,6 +841,15 @@ export function useLinkTransfer() {
   })
 }
 
+/** Mark one transaction as a transfer to/from an outside account (no second leg). */
+export function useMarkOneSidedTransfer() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (txn: Transaction) => transfersApi.markOneSidedTransfer(txn),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['sb', 'transactions'] }),
+  })
+}
+
 /** Unlink a transfer group; refresh txn lists (legs re-enter totals). */
 export function useUnlinkTransfer() {
   const qc = useQueryClient()
@@ -949,6 +961,28 @@ export function useDeleteSavedView() {
   return useMutation({
     mutationFn: (id: UUID) => savedViewsApi.deleteSavedView(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: sbKeys.savedViews }),
+  })
+}
+
+/** Oldest transaction date on an account (null = none); pass null to skip. */
+export function useEarliestTransactionDate(accountId: UUID | null) {
+  return useQuery({
+    queryKey: ['sb', 'transactions', 'earliest', accountId ?? 'none'] as const,
+    queryFn: () => txns.fetchEarliestTransactionDate(accountId!),
+    enabled: accountId != null,
+  })
+}
+
+/** Create a non-Plaid account for CSV imports; refresh account lists + net worth. */
+export function useCreateManualAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: accts.NewManualAccount) => accts.createManualAccount(input),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: sbKeys.accounts })
+      qc.invalidateQueries({ queryKey: ['sb', 'netWorth'] })
+      qc.invalidateQueries({ queryKey: sbKeys.accountsWithBalance })
+    },
   })
 }
 

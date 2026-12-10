@@ -11,6 +11,7 @@ import BudgetsPage from '@/pages/BudgetsPage'
 import CashflowPage from '@/pages/CashflowPage'
 import DashboardPage from '@/pages/DashboardPage'
 import ExplorePage from '@/pages/ExplorePage'
+import ImportPage from '@/pages/ImportPage'
 import RecurringChargesPage from '@/pages/RecurringChargesPage'
 import SeparateAccountDetailPage from '@/pages/SeparateAccountDetailPage'
 import SettingsPage from '@/pages/SettingsPage'
@@ -22,8 +23,7 @@ export const AppRouteTable = (
     <Route path="/accounts" element={<AccountsPage />} />
     <Route path="/accounts/separate/:id" element={<SeparateAccountDetailPage />} />
     <Route path="/accounts/:accountId" element={<AccountDetailPage />} />
-    {/* Import CSV is disabled — redirects to home. */}
-    <Route path="/import" element={<Navigate to="/" replace />} />
+    <Route path="/import" element={<ImportPage />} />
     <Route path="/add-transaction" element={<Navigate to="/transactions?tab=add-transaction" replace />} />
     <Route path="/transfer" element={<Navigate to="/transactions?tab=transfers" replace />} />
     <Route path="/transfers/review" element={<Navigate to="/transactions?tab=transfers" replace />} />

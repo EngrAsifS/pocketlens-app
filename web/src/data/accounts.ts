@@ -149,3 +149,46 @@ export async function deleteMyAccount(): Promise<void> {
     throw new Error(`Account deletion failed: HTTP ${res.status}${text ? ` — ${text}` : ''}`)
   }
 }
+
+// ── Manual (CSV-only) accounts ─────────────────────────────────────────────
+
+export interface NewManualAccount {
+  name: string
+  type: 'depository' | 'credit' | 'investment' | 'loan'
+  subtype: string | null
+  currency: string
+  /** Optional current balance, recorded as today's balance so net worth includes it. */
+  balance: number | null
+}
+
+/** Create an account that isn't linked through Plaid, for CSV statement imports. It lives in
+ *  the same accounts table (so lists, filters, cash flow and net worth treat it like any
+ *  other account) with no plaid_item_id, so the sync service never touches it. */
+export async function createManualAccount(input: NewManualAccount): Promise<Account> {
+  const { data, error } = await supabase
+    .from('accounts')
+    .insert({
+      plaid_account_id: `manual:${crypto.randomUUID()}`,
+      plaid_item_id: null,
+      name: input.name,
+      type: input.type,
+      subtype: input.subtype,
+      currency: input.currency,
+    })
+    .select('*')
+    .single()
+  if (error) throw error
+  const account = data as Account
+  if (input.balance != null && Number.isFinite(input.balance)) {
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const { error: bErr } = await supabase
+      .from('account_balance_history')
+      .upsert(
+        { account_id: account.id, date: today, current_balance: input.balance },
+        { onConflict: 'account_id,date' },
+      )
+    if (bErr) throw bErr
+  }
+  return account
+}
