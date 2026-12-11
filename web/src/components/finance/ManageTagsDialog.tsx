@@ -15,7 +15,7 @@ import { TagGlyph } from './TagChip'
 import type { Tag } from '@/types/domain'
 
 const inputClass =
-  'flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary'
+  'min-w-0 flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary'
 
 export function ManageTagsDialog({
   open,

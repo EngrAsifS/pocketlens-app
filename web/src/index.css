@@ -194,6 +194,20 @@
 
   body {
     @apply bg-background text-foreground antialiased font-sans;
+    -webkit-tap-highlight-color: transparent;
+    /* Stop iOS from bumping text sizes when the phone rotates. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* iOS Safari zooms the whole page when a field under 16px gets focus, and
+     does not zoom back. Keep form fields at 16px on phone-sized screens. */
+  @media (max-width: 639px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 
   h1,

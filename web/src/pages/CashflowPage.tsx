@@ -475,13 +475,13 @@ export default function CashflowPage() {
 
           {/* Table */}
           <section className="card-surface overflow-x-auto p-2 sm:p-4">
-            <table className="w-full text-sm">
+            <table className="w-full text-xs sm:text-sm">
               <thead>
                 <tr className="text-left text-muted-foreground">
-                  <th className="px-2 py-2 font-medium">{view === 'yearly' ? 'Year' : 'Month'}</th>
-                  <th className="px-2 py-2 text-right font-medium">Cash in</th>
-                  <th className="px-2 py-2 text-right font-medium">Cash out</th>
-                  <th className="px-2 py-2 text-right font-medium">Net</th>
+                  <th className="px-1.5 py-2 sm:px-2 font-medium">{view === 'yearly' ? 'Year' : 'Month'}</th>
+                  <th className="px-1.5 py-2 sm:px-2 text-right font-medium">Cash in</th>
+                  <th className="px-1.5 py-2 sm:px-2 text-right font-medium">Cash out</th>
+                  <th className="px-1.5 py-2 sm:px-2 text-right font-medium">Net</th>
                 </tr>
               </thead>
               <tbody>
@@ -495,10 +495,10 @@ export default function CashflowPage() {
                       selectedKey === r.key && 'bg-surface-container',
                     )}
                   >
-                    <td className="px-2 py-2 text-foreground">{r.full}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.income)}</td>
-                    <td className="px-2 py-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.spend)}</td>
-                    <td className={cn('px-2 py-2 text-right font-semibold tabular-nums', !isLoading && netColor(r.net))}>
+                    <td className="whitespace-nowrap px-1.5 py-2 text-foreground sm:px-2">{r.full}</td>
+                    <td className="px-1.5 py-2 sm:px-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.income)}</td>
+                    <td className="px-1.5 py-2 sm:px-2 text-right tabular-nums">{isLoading ? '…' : formatCurrency(r.spend)}</td>
+                    <td className={cn('px-1.5 py-2 sm:px-2 text-right font-semibold tabular-nums', !isLoading && netColor(r.net))}>
                       {isLoading ? '…' : formatCurrency(r.net)}
                     </td>
                   </tr>
