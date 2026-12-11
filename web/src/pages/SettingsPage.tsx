@@ -302,11 +302,11 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6 pt-4 md:pt-6">
       {/* Profile card */}
-      <section className="flex items-center justify-between gap-4 card-surface p-6">
-        <div className="flex min-w-0 items-center gap-6">
+      <section className="flex flex-col gap-4 card-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex min-w-0 items-center gap-4 sm:gap-6">
           <span
             aria-hidden
-            className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-surface-container text-3xl font-semibold text-primary"
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-surface-container text-2xl font-semibold text-primary sm:h-20 sm:w-20 sm:text-3xl"
           >
             {initial}
           </span>
@@ -324,7 +324,7 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
           <button
             type="button"
             aria-label="Edit name"
@@ -355,7 +355,7 @@ export default function SettingsPage() {
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {/* Left column */}
         <div className="space-y-6">
-          <section className="card-surface p-6">
+          <section className="card-surface p-4 sm:p-6">
             <h3 className="mb-4 text-xl font-medium leading-7 text-foreground">Linked Banks</h3>
             <div className="space-y-1">
               {banks.length === 0 ? (
@@ -364,17 +364,19 @@ export default function SettingsPage() {
                 </div>
               ) : (
                 banks.map((b) => (
-                  <div key={b.id} className="flex items-center gap-4 rounded-lg p-4">
+                  <div key={b.id} className="flex items-center gap-3 rounded-lg px-1 py-3 sm:gap-4 sm:p-4">
                     {/* InstitutionLogo draws its own circular well — don't nest another. */}
                     <InstitutionLogo logo={b.institution_logo} className="h-10 w-10 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate text-lg leading-7 text-foreground">
-                      {b.institution_name ?? 'Bank'}
-                    </span>
-                    {b.last_synced_at && (
-                      <span className="text-xs font-semibold text-muted-foreground">
-                        Synced {formatShortDate(b.last_synced_at)}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-base leading-6 text-foreground sm:text-lg sm:leading-7">
+                        {b.institution_name ?? 'Bank'}
                       </span>
-                    )}
+                      {b.last_synced_at && (
+                        <span className="block text-xs font-semibold text-muted-foreground">
+                          Synced {formatShortDate(b.last_synced_at)}
+                        </span>
+                      )}
+                    </span>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <button
@@ -383,7 +385,7 @@ export default function SettingsPage() {
                           disabled={backfillingItemId === b.id}
                           onClick={() => void handleBackfill(b.id, b.institution_name ?? 'Bank')}
                           className={cn(
-                            'ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-60 motion-reduce:transition-none',
+                            'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary disabled:opacity-60 motion-reduce:transition-none',
                             focusRing,
                           )}
                         >
@@ -405,7 +407,7 @@ export default function SettingsPage() {
                           title="Reconnect"
                           onClick={() => reconnectBank(b.id)}
                           className={cn(
-                            'ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary motion-reduce:transition-none',
+                            'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary motion-reduce:transition-none',
                             focusRing,
                           )}
                         >
@@ -423,7 +425,7 @@ export default function SettingsPage() {
                         setConfirmDeleteBank({ id: b.id, name: b.institution_name ?? 'this bank' })
                       }
                       className={cn(
-                        'ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive motion-reduce:transition-none',
+                        'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive motion-reduce:transition-none',
                         focusRing,
                       )}
                     >
@@ -642,7 +644,7 @@ function DeleteAccountDialog({
         if (!isPending && !o) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-lg overflow-hidden p-0">
+      <DialogContent className="sm:max-w-lg p-0 [&_[data-dialog-close]]:right-3 [&_[data-dialog-close]]:top-3">
         {/* Step indicator */}
         <div className="flex items-center gap-2 border-b border-border px-6 pt-5 pb-4 pr-14">
           {([1, 2, 3] as const).map((s) => (

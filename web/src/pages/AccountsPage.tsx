@@ -92,7 +92,7 @@ function LedgerRowView({
     <div className="group flex items-center border-b border-outline-variant/30 last:border-0">
       <Link
         to={row.to}
-        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 transition-colors sm:px-4 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         {row.account ? (
           <InstitutionLogo logo={row.logo} className="h-7 w-7" />
@@ -102,7 +102,7 @@ function LedgerRowView({
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm text-foreground">{row.name}</p>
+          <p className="line-clamp-2 break-words text-sm text-foreground">{row.name}</p>
           <p className="truncate text-xs font-medium tracking-wide text-muted-foreground">
             {row.subtitle}
           </p>
@@ -118,12 +118,12 @@ function LedgerRowView({
           type="button"
           aria-label={`Delete ${row.name}`}
           onClick={() => row.account && onDeleteClick(row.account, row.institution)}
-          className="mr-3 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+          className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity [@media(hover:none)]:opacity-60 sm:mr-3 group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
         >
           <Trash2 aria-hidden className="h-4 w-4" />
         </button>
       ) : (
-        <div className="mr-3 h-8 w-8 shrink-0" aria-hidden />
+        <div className="mr-1 h-8 w-8 shrink-0 sm:mr-3" aria-hidden />
       )}
     </div>
   )
@@ -386,7 +386,7 @@ export default function AccountsPage() {
     <div className="flex flex-col gap-6 pt-4 md:gap-8 md:pt-8">
       <h1 className="sr-only">Balances</h1>
 
-      <section className="relative overflow-hidden card-surface p-6 md:p-8">
+      <section className="relative overflow-hidden card-surface p-4 sm:p-6 md:p-8">
         {/* Grouped net-worth header: total + Liquid/Semi-liquid/Liabilities + Sync */}
         <div className="flex items-start justify-between gap-4">
           <HeroStat

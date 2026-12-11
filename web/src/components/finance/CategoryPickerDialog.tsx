@@ -111,7 +111,7 @@ export function CategoryPickerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md overflow-hidden">
+      <DialogContent className="max-w-md">
 
         {txn && isTransfer(txn) ? (
           // ── Transfer view — transfers don't have categories, tags, or splits ──
