@@ -11,6 +11,7 @@ import { ErrorState } from '@/components/ErrorState'
 import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
 import { SpendDonutChart } from '@/components/finance/SpendDonutChart'
 import { TrendAreaChart } from '@/components/finance/TrendAreaChart'
+import { AccountsCard, BudgetLeftCard, InsightsCard, UpcomingBillsCard } from '@/components/finance/DashboardWidgets'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   useCurrentNetWorth,
@@ -32,6 +33,7 @@ import { getGreeting } from '@/lib/greeting'
 import { CountUp } from '@/lib/motion'
 import { formatCurrency } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import { MASKED_AMOUNT, setAmountsHidden, useAmountsHidden } from '@/lib/privacy'
 import type { Transaction, UUID } from '@/types/domain'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -46,28 +48,9 @@ function addMonths(d: Date, delta: number): Date {
 
 const MONTH_FMT = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 
-// Privacy toggle for the headline amounts. Stored in localStorage so the choice
-// survives reloads; storage can be unavailable (private mode), so reads/writes
-// are guarded and the page falls back to showing amounts.
-const HIDE_AMOUNTS_KEY = 'pocketlens.hideAmounts'
-const MASKED = '$••••••'
+// The eye toggle drives the app-wide "Hide amounts" switch (lib/privacy.ts).
+const MASKED = MASKED_AMOUNT
 const maskCurrency = () => MASKED
-
-function readHideAmounts(): boolean {
-  try {
-    return localStorage.getItem(HIDE_AMOUNTS_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function writeHideAmounts(hidden: boolean) {
-  try {
-    localStorage.setItem(HIDE_AMOUNTS_KEY, hidden ? '1' : '0')
-  } catch {
-    /* storage unavailable — toggle still works for this session */
-  }
-}
 
 // ─── page ────────────────────────────────────────────────────────────────────
 
@@ -80,6 +63,8 @@ export default function DashboardPage() {
     selectedMonth.getMonth() === todayMonth.getMonth()
 
   const monthTxnsQuery = useTransactionsMonth(selectedMonth)
+  // Previous month, for the "vs last month" comparison under the hero number.
+  const prevMonthQuery = useTransactionsMonth(addMonths(selectedMonth, -1))
   const recentQuery = useRecent(8)
   const currentNwQuery = useCurrentNetWorth()
   const profileQuery = useMyProfile()
@@ -100,12 +85,9 @@ export default function DashboardPage() {
   )
 
   const [selected, setSelected] = useState<Transaction | null>(null)
-  const [hideAmounts, setHideAmounts] = useState<boolean>(readHideAmounts)
+  const hideAmounts = useAmountsHidden()
   function toggleHideAmounts() {
-    setHideAmounts((prev) => {
-      writeHideAmounts(!prev)
-      return !prev
-    })
+    setAmountsHidden(!hideAmounts)
   }
   const amountFormat = hideAmounts ? maskCurrency : formatCurrency
   const setCategory = useSetCategory()
@@ -150,6 +132,20 @@ export default function DashboardPage() {
     const ceil = max * 1.08
     return [floor, ceil]
   }, [spendLine])
+
+  // Spend vs the same point last month (Mint-style). Current month compares through
+  // today's day-of-month; past months compare whole months.
+  const vsLastMonth = useMemo(() => {
+    const prev = prevMonthQuery.data
+    if (!prev || monthLoading) return null
+    const throughDay = isCurrentMonth ? new Date().getDate() : 31
+    const prevAtDay = cumulativeSpend(prev)
+      .filter((p) => p.day <= throughDay)
+      .reduce((_, p) => p.total, 0)
+    if (prevAtDay <= 0) return null
+    const delta = netSpend - prevAtDay
+    return Math.abs(delta) < 1 ? null : delta
+  }, [prevMonthQuery.data, monthLoading, isCurrentMonth, netSpend])
 
   const netWorth = currentNw ? Number(currentNw.net_worth) : null
 
@@ -234,6 +230,17 @@ export default function DashboardPage() {
                   className="text-hero-number text-foreground"
                 />
               )}
+              {vsLastMonth != null && !hideAmounts && (
+                <p
+                  className={cn(
+                    'mt-1 text-sm font-medium',
+                    vsLastMonth <= 0 ? 'text-money-income' : 'text-warning',
+                  )}
+                >
+                  {formatCurrency(Math.abs(vsLastMonth))} {vsLastMonth <= 0 ? 'less' : 'more'} than{' '}
+                  {isCurrentMonth ? 'this time last month' : 'the month before'}
+                </p>
+              )}
             </div>
 
             {/* Cumulative spend line chart */}
@@ -282,6 +289,14 @@ export default function DashboardPage() {
               />
             </Link>
           </section>
+
+          {/* Budget left + upcoming bills, then accounts (Mint / Rocket Money overview) */}
+          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+            <BudgetLeftCard month={selectedMonth} hidden={hideAmounts} />
+            <UpcomingBillsCard hidden={hideAmounts} />
+          </div>
+          <InsightsCard month={selectedMonth} current={monthTxns} />
+          <AccountsCard hidden={hideAmounts} />
 
           {/* Spend breakdown donut */}
           <section className="card-surface p-5 space-y-3">

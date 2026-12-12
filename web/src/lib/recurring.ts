@@ -103,3 +103,70 @@ export function detectRecurringSeries(txns: Transaction[]): RecurringSeries[] {
 
   return series.sort((a, b) => a.nextExpected.localeCompare(b.nextExpected))
 }
+
+// ─── Projections (bills calendar, projected balance, price changes) ─────────────
+
+/** Next date after `d` for a cadence. Monthly/yearly step by calendar month/year so a
+ *  bill on the 16th stays on the 16th; weekly/biweekly step by days. */
+function stepDate(d: Date, s: Pick<RecurringSeries, 'cadence' | 'cadenceDays'>): Date {
+  const n = new Date(d)
+  if (s.cadence === 'monthly') n.setMonth(n.getMonth() + 1)
+  else if (s.cadence === 'yearly') n.setFullYear(n.getFullYear() + 1)
+  else n.setDate(n.getDate() + s.cadenceDays)
+  return n
+}
+
+export interface ProjectedOccurrence<S extends RecurringSeries = RecurringSeries> {
+  series: S
+  date: string // yyyy-MM-dd
+}
+
+/** Every expected occurrence of each series with a date in [from, to] (inclusive), starting
+ *  at its nextExpected and stepping by cadence. A nextExpected before `from` (overdue, not
+ *  seen yet) is kept once at its own date when it falls within `graceDays` of `from`. */
+export function projectOccurrences<S extends RecurringSeries>(
+  series: S[],
+  from: string,
+  to: string,
+  graceDays = 0,
+): ProjectedOccurrence<S>[] {
+  const start = parseLocalDate(from)
+  const end = parseLocalDate(to)
+  const grace = new Date(start)
+  grace.setDate(grace.getDate() - graceDays)
+  const out: ProjectedOccurrence<S>[] = []
+  for (const s of series) {
+    let d = parseLocalDate(s.nextExpected)
+    if (d < start && d >= grace) {
+      out.push({ series: s, date: toISODate(d) })
+      d = stepDate(d, s)
+    }
+    while (d < start) d = stepDate(d, s)
+    while (d <= end) {
+      out.push({ series: s, date: toISODate(d) })
+      d = stepDate(d, s)
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** Price change on the latest charge vs the median of the earlier ones. Returns null when
+ *  the change is under 3% or under $0.50 (rounding, tax noise). */
+export function priceChange(s: RecurringSeries): { from: number; to: number } | null {
+  if (s.occurrences.length < 2) return null
+  const last = Math.abs(s.occurrences[s.occurrences.length - 1].amount)
+  const prev = median(s.occurrences.slice(0, -1).map((t) => Math.abs(t.amount)))
+  if (prev === 0) return null
+  const diff = last - prev
+  if (Math.abs(diff) < 0.5 || Math.abs(diff) / prev < 0.03) return null
+  return { from: prev, to: last }
+}
+
+/** Recurring money IN (payroll, benefits): the same detector run on credits. Transfers
+ *  between your own accounts and reimbursements are left out. avgAmount is positive. */
+export function detectRecurringIncome(txns: Transaction[]): RecurringSeries[] {
+  const credits = txns
+    .filter((t) => t.amount < 0 && t.transfer_group_id == null && !t.is_reimbursement)
+    .map((t) => ({ ...t, amount: -t.amount }))
+  return detectRecurringSeries(credits)
+}
