@@ -1,4 +1,4 @@
-import { LogOut, Settings as SettingsIcon, User } from "lucide-react";
+import { Eye, EyeOff, LogOut, Settings as SettingsIcon, User } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import {
   DropdownMenu,
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useDemo } from "@/demo/demoContext";
 import { useAuth } from "@/lib/auth";
 import { desktopNav, isNavActive } from "@/lib/nav";
+import { setAmountsHidden, useAmountsHidden } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 
 // Desktop primary-nav pill: an active route gets a sage container pill (the same
@@ -32,6 +33,7 @@ export default function TopAppBar() {
   const { user, signOut } = useAuth();
   const demo = useDemo();
   const initial = user?.email?.charAt(0).toUpperCase();
+  const amountsHidden = useAmountsHidden();
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-border/60 bg-background/80 backdrop-blur-sm">
@@ -104,6 +106,16 @@ export default function TopAppBar() {
         </nav>
 
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setAmountsHidden(!amountsHidden)}
+            aria-pressed={amountsHidden}
+            aria-label={amountsHidden ? "Show amounts" : "Hide amounts"}
+            title={amountsHidden ? "Show amounts" : "Hide amounts"}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-primary transition-colors hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {amountsHidden ? <EyeOff className="h-5 w-5" aria-hidden /> : <Eye className="h-5 w-5" aria-hidden />}
+          </button>
           <NotificationCenter />
           {demo && (
             <>

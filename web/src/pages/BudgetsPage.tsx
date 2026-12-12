@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useBudgetLimits, useCategories, useCategoryGroups, useDeleteCategory, useGroupBudgetLimits, useReport, useSaveGroupBudget, useDeleteGroupBudget, useSpendByCategory, useUncategorizedSpend, useUpsertCategory, useZbbSettings } from '@/data/hooks'
+import { isAmountsHidden, MASKED_AMOUNT } from '@/lib/privacy'
 import { saveBudget, deleteBudget, resolveLimit, resolveLimits } from '@/data/budgets'
 import { resolveGroupLimit, resolveGroupLimits } from '@/data/groupBudgets'
 import { categoryHasSplits } from '@/data/categories'
@@ -49,6 +50,7 @@ const wholeCurrencyFmt = new Intl.NumberFormat(undefined, {
   currencyDisplay: 'narrowSymbol', // bare "$" in every locale (see lib/money.ts)
   maximumFractionDigits: 0,
 })
+const fmtWhole = (n: number) => (isAmountsHidden() ? MASKED_AMOUNT : wholeCurrencyFmt.format(n))
 
 /** Segmented progress bar that shows each category's share of a group's total spend.
  *  Hovering a segment reveals a tooltip with the category name, $ amount, and % of group. */
@@ -457,7 +459,7 @@ export default function BudgetsPage() {
               <p className="eyebrow mb-1">Total Cash Outflow</p>
               <CountUp
                 value={totalOutflow}
-                format={wholeCurrencyFmt.format}
+                format={fmtWhole}
                 className="text-hero-number text-foreground"
               />
               <p className="mt-1 text-sm text-muted-foreground">all spending this month</p>
@@ -480,21 +482,21 @@ export default function BudgetsPage() {
                       <div
                         className="h-full bg-primary transition-all"
                         style={{ width: `${budgetedPct}%` }}
-                        title={`Budgeted: ${wholeCurrencyFmt.format(totalSpent)}`}
+                        title={`Budgeted: ${fmtWhole(totalSpent)}`}
                       />
                     )}
                     {unbudgetedPct > 0 && (
                       <div
                         className="h-full bg-secondary/70 transition-all"
                         style={{ width: `${unbudgetedPct}%` }}
-                        title={`Unbudgeted: ${wholeCurrencyFmt.format(unbudgetedSpend)}`}
+                        title={`Unbudgeted: ${fmtWhole(unbudgetedSpend)}`}
                       />
                     )}
                     {uncatPct > 0 && (
                       <div
                         className="h-full bg-muted-foreground/40 transition-all"
                         style={{ width: `${uncatPct}%` }}
-                        title={`Uncategorized: ${wholeCurrencyFmt.format(uncategorizedSpend)}`}
+                        title={`Uncategorized: ${fmtWhole(uncategorizedSpend)}`}
                       />
                     )}
                   </div>
@@ -503,19 +505,19 @@ export default function BudgetsPage() {
                     {budgetedPct > 0 && (
                       <span className="flex items-center gap-1.5">
                         <span className="inline-block h-2 w-2 rounded-full bg-primary" aria-hidden />
-                        Budgeted <span className="font-medium text-foreground">{wholeCurrencyFmt.format(totalSpent)}</span>
+                        Budgeted <span className="font-medium text-foreground">{fmtWhole(totalSpent)}</span>
                       </span>
                     )}
                     {unbudgetedPct > 0 && (
                       <span className="flex items-center gap-1.5">
                         <span className="inline-block h-2 w-2 rounded-full bg-secondary/70" aria-hidden />
-                        Unbudgeted <span className="font-medium text-foreground">{wholeCurrencyFmt.format(unbudgetedSpend)}</span>
+                        Unbudgeted <span className="font-medium text-foreground">{fmtWhole(unbudgetedSpend)}</span>
                       </span>
                     )}
                     {uncatPct > 0 && (
                       <span className="flex items-center gap-1.5">
                         <span className="inline-block h-2 w-2 rounded-full bg-muted-foreground/40" aria-hidden />
-                        Uncategorized <span className="font-medium text-foreground">{wholeCurrencyFmt.format(uncategorizedSpend)}</span>
+                        Uncategorized <span className="font-medium text-foreground">{fmtWhole(uncategorizedSpend)}</span>
                       </span>
                     )}
                   </div>
@@ -549,13 +551,13 @@ export default function BudgetsPage() {
                   <span className={totalOver ? 'text-destructive' : 'text-foreground'}>
                     <CountUp
                       value={Math.abs(totalLimit - totalSpent)}
-                      format={wholeCurrencyFmt.format}
+                      format={fmtWhole}
                       className="text-hero-number"
                     />
                   </span>
                   <span className="mt-1 text-sm text-muted-foreground">
-                    {totalOver ? 'over' : 'left'} · {wholeCurrencyFmt.format(totalSpent)} of{' '}
-                    {wholeCurrencyFmt.format(totalLimit)}
+                    {totalOver ? 'over' : 'left'} · {fmtWhole(totalSpent)} of{' '}
+                    {fmtWhole(totalLimit)}
                   </span>
                   <div
                     className={cn(

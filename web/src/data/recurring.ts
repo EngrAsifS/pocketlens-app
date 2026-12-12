@@ -5,7 +5,7 @@
 
 import { supabase } from '@/lib/supabase'
 import { toISODate } from '@/lib/dates'
-import { detectRecurringSeries, type RecurringSeries } from '@/lib/recurring'
+import { detectRecurringIncome, detectRecurringSeries, type RecurringSeries } from '@/lib/recurring'
 import type { Transaction, UUID } from '@/types/domain'
 
 const SELECT =
@@ -53,6 +53,11 @@ export async function fetchRecurringSeries(): Promise<RecurringSeriesCard[]> {
   return detectRecurringSeries(txns)
     .map((s) => ({ ...s, status: overrides.get(s.merchantKey) ?? ('suggested' as RecurringStatus) }))
     .filter((s) => s.status !== 'removed')
+}
+
+/** Recurring income (payroll etc.) from the same window, for the projected balance. */
+export async function fetchRecurringIncome(): Promise<RecurringSeries[]> {
+  return detectRecurringIncome(await fetchRecurringWindow())
 }
 
 /** Set (upsert) a user's decision for a merchant's series. */

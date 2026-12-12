@@ -5,15 +5,17 @@
 
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, CreditCard, Landmark, LineChart, Wallet, type LucideIcon } from 'lucide-react'
+import { ChevronRight, CreditCard, Landmark, LineChart, Receipt, Sparkles, TrendingUp, Wallet, type LucideIcon } from 'lucide-react'
 import { ProgressBar } from '@/components/finance/ProgressBar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { resolveLimits } from '@/data/budgets'
-import { useAccountsWithBalance, useBudgetLimits, useRecurringSeries, useSpendByCategory } from '@/data/hooks'
+import { useAccountsWithBalance, useBudgetLimits, useRecurringSeries, useSpendByCategory, useTransactionsMonths } from '@/data/hooks'
+import { buildInsights, type Insight } from '@/lib/insights'
+import { formatShortDate } from '@/lib/dates'
 import { budgetPaceStatus } from '@/lib/budgetPace'
 import { formatCurrency } from '@/lib/money'
 import { cn } from '@/lib/utils'
-import { isTransfer, type Account } from '@/types/domain'
+import { isTransfer, type Account, type Transaction } from '@/types/domain'
 
 const MASKED = '$••••'
 const DAY_MS = 86_400_000
@@ -212,6 +214,71 @@ export function AccountsCard({ hidden }: { hidden: boolean }) {
         </ul>
       )}
       {rows.length > 8 && <p className="mt-2 text-xs text-muted-foreground">+{rows.length - 8} more</p>}
+    </section>
+  )
+}
+
+function insightView(i: Insight): { icon: LucideIcon; tone: string; text: string } {
+  switch (i.kind) {
+    case 'category-over-usual':
+      return {
+        icon: TrendingUp,
+        tone: 'bg-warning/15 text-warning',
+        text: `${i.category} is at ${formatCurrency(i.spent)}, above your usual ${formatCurrency(i.usual)} a month.`,
+      }
+    case 'new-merchants':
+      return {
+        icon: Sparkles,
+        tone: 'bg-primary/10 text-primary',
+        text:
+          i.count === 1
+            ? `New place this month: ${i.top} (${formatCurrency(i.total)}).`
+            : `${i.count} new places this month, ${formatCurrency(i.total)} in total. Biggest: ${i.top}.`,
+      }
+    case 'biggest-purchase':
+      return {
+        icon: Receipt,
+        tone: 'bg-surface-container text-muted-foreground',
+        text: `Biggest purchase: ${i.merchant}, ${formatCurrency(i.amount)} on ${formatShortDate(i.date)}.`,
+      }
+  }
+}
+
+/** Plain-language observations for the month vs the 3 months before it. */
+export function InsightsCard({ month, current }: { month: Date; current: Transaction[] }) {
+  const prevMonths = useMemo(
+    () => [1, 2, 3].map((n) => new Date(month.getFullYear(), month.getMonth() - n, 1)),
+    [month],
+  )
+  const prevQueries = useTransactionsMonths(prevMonths)
+  const loading = prevQueries.some((q) => q.isLoading)
+  const prevData = prevQueries.map((q) => q.data)
+  const insights = useMemo(
+    () => (loading ? [] : buildInsights(current, prevData.map((d) => d ?? []))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loading, current, ...prevData],
+  )
+
+  if (loading) return <Skeleton className="h-28 w-full rounded-xl" />
+  if (insights.length === 0) return null
+
+  return (
+    <section className="card-surface p-4" aria-label="Insights">
+      <h2 className="mb-3 text-sm font-semibold text-foreground">Insights</h2>
+      <ul className="space-y-3">
+        {insights.map((i, idx) => {
+          const v = insightView(i)
+          const Icon = v.icon
+          return (
+            <li key={idx} className="flex items-start gap-3 text-sm">
+              <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full', v.tone)}>
+                <Icon className="h-4 w-4" aria-hidden />
+              </span>
+              <span className="pt-1.5 text-foreground">{v.text}</span>
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }

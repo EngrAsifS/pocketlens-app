@@ -58,6 +58,7 @@ import {
   chartTooltipStyle,
 } from '@/lib/chartTooltip'
 import { formatCurrency } from '@/lib/money'
+import { isAmountsHidden } from '@/lib/privacy'
 import { cn } from '@/lib/utils'
 import type { Transaction, UUID } from '@/types/domain'
 
@@ -83,6 +84,7 @@ function rangeLabel(n: number): string {
 }
 
 function axisMoney(v: unknown): string {
+  if (isAmountsHidden()) return ''
   const n = Number(v)
   const s = Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 })
   return n < 0 ? `−$${s}` : `$${s}`

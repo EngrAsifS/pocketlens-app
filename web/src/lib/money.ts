@@ -14,9 +14,18 @@ const currencyFmt = new Intl.NumberFormat(undefined, {
   currencyDisplay: CURRENCY_DISPLAY,
 })
 
-/** "$1,234.56" — signed. Tolerant of arbitrary/unknown ISO codes — investment holdings
+import { isAmountsHidden, MASKED_AMOUNT } from '@/lib/privacy'
+
+/** "$1,234.56" — signed, or "$••••" while "Hide amounts" is on. Use formatCurrencyRaw for
+ *  text that is stored or exported (never masked). Tolerant of arbitrary/unknown ISO codes — investment holdings
  *  can carry any currency Plaid returns; falls back to "12.34 XYZ" if Intl rejects the code. */
 export function formatCurrency(n: number, currency = 'USD'): string {
+  if (isAmountsHidden()) return MASKED_AMOUNT
+  return formatCurrencyRaw(n, currency)
+}
+
+/** formatCurrency without the privacy mask. */
+export function formatCurrencyRaw(n: number, currency = 'USD'): string {
   if (currency === 'USD') return currencyFmt.format(n)
   try {
     return new Intl.NumberFormat(undefined, {

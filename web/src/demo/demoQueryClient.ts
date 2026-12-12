@@ -10,7 +10,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { sbKeys } from '@/data/hooks'
 import { buildReport } from '@/data/reports'
 import type { RecurringSeriesCard } from '@/data/recurring'
-import { detectRecurringSeries } from '@/lib/recurring'
+import { detectRecurringIncome, detectRecurringSeries } from '@/lib/recurring'
 import { toISODate } from '@/lib/dates'
 import type { CategoryRule, NotificationPref, SeparateAccountValue, UUID } from '@/types/domain'
 import { demoData } from './demoStore'
@@ -144,6 +144,7 @@ export function createDemoQueryClient(): QueryClient {
   // ── recent / recurring / transfers ─────────────────────────────────────────
   for (const days of [7, 8, 14, 30]) set(sbKeys.recent(days), demoRecent(days))
   set(sbKeys.transferSuggestions, [])
+  set(sbKeys.recurringIncome, detectRecurringIncome(d.transactions))
   set(
     sbKeys.recurring,
     detectRecurringSeries(d.transactions).map(

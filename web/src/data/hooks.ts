@@ -78,6 +78,7 @@ export const sbKeys = {
   plaidItems: ['sb', 'plaidItems'] as const,
   tags: ['sb', 'tags'] as const,
   recurring: ['sb', 'recurring'] as const,
+  recurringIncome: ['sb', 'recurringIncome'] as const,
   savedViews: ['sb', 'savedViews'] as const,
   zbbSettings: ['sb', 'zbb', 'settings'] as const,
   zbbMonth: (year: number, month: number) => ['sb', 'zbb', 'month', year, month] as const,
@@ -908,6 +909,11 @@ export function useSetHidden() {
 /** Detected recurring series (client-side) with the user's overrides applied. */
 export function useRecurringSeries() {
   return useQuery({ queryKey: sbKeys.recurring, queryFn: recurringApi.fetchRecurringSeries })
+}
+
+/** Detected recurring income (payroll etc.), for the projected balance. */
+export function useRecurringIncome() {
+  return useQuery({ queryKey: sbKeys.recurringIncome, queryFn: recurringApi.fetchRecurringIncome })
 }
 
 /** Set/clear a series decision (confirm/ignore/remove, or null to reset to suggested). */

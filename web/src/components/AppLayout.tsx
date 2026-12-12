@@ -4,6 +4,7 @@ import BottomNavBar from "@/components/BottomNavBar";
 import TopAppBar from "@/components/TopAppBar";
 import { PageTransition } from "@/lib/motion";
 import { desktopNav } from "@/lib/nav";
+import { useAmountsHidden } from "@/lib/privacy";
 
 // Drives document.title everywhere. Titles default to the nav labels in
 // lib/nav.ts (the single nav config); entries below are only non-nav routes
@@ -43,11 +44,14 @@ export default function AppLayout() {
     document.title = meta.title ? `${meta.title} — PocketLens` : "PocketLens";
   }, [meta.title]);
 
+  // Re-mount the page when "Hide amounts" flips so every rendered figure updates.
+  const amountsHidden = useAmountsHidden();
+
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <TopAppBar />
       <main className="page-container flex-1 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-2 lg:pb-10">
-        <PageTransition key={location.pathname}>
+        <PageTransition key={`${location.pathname}:${amountsHidden ? "h" : "s"}`}>
           <Outlet />
         </PageTransition>
       </main>

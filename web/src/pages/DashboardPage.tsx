@@ -11,7 +11,7 @@ import { ErrorState } from '@/components/ErrorState'
 import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
 import { SpendDonutChart } from '@/components/finance/SpendDonutChart'
 import { TrendAreaChart } from '@/components/finance/TrendAreaChart'
-import { AccountsCard, BudgetLeftCard, UpcomingBillsCard } from '@/components/finance/DashboardWidgets'
+import { AccountsCard, BudgetLeftCard, InsightsCard, UpcomingBillsCard } from '@/components/finance/DashboardWidgets'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   useCurrentNetWorth,
@@ -33,6 +33,7 @@ import { getGreeting } from '@/lib/greeting'
 import { CountUp } from '@/lib/motion'
 import { formatCurrency } from '@/lib/money'
 import { cn } from '@/lib/utils'
+import { MASKED_AMOUNT, setAmountsHidden, useAmountsHidden } from '@/lib/privacy'
 import type { Transaction, UUID } from '@/types/domain'
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -47,28 +48,9 @@ function addMonths(d: Date, delta: number): Date {
 
 const MONTH_FMT = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' })
 
-// Privacy toggle for the headline amounts. Stored in localStorage so the choice
-// survives reloads; storage can be unavailable (private mode), so reads/writes
-// are guarded and the page falls back to showing amounts.
-const HIDE_AMOUNTS_KEY = 'pocketlens.hideAmounts'
-const MASKED = '$••••••'
+// The eye toggle drives the app-wide "Hide amounts" switch (lib/privacy.ts).
+const MASKED = MASKED_AMOUNT
 const maskCurrency = () => MASKED
-
-function readHideAmounts(): boolean {
-  try {
-    return localStorage.getItem(HIDE_AMOUNTS_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function writeHideAmounts(hidden: boolean) {
-  try {
-    localStorage.setItem(HIDE_AMOUNTS_KEY, hidden ? '1' : '0')
-  } catch {
-    /* storage unavailable — toggle still works for this session */
-  }
-}
 
 // ─── page ────────────────────────────────────────────────────────────────────
 
@@ -103,12 +85,9 @@ export default function DashboardPage() {
   )
 
   const [selected, setSelected] = useState<Transaction | null>(null)
-  const [hideAmounts, setHideAmounts] = useState<boolean>(readHideAmounts)
+  const hideAmounts = useAmountsHidden()
   function toggleHideAmounts() {
-    setHideAmounts((prev) => {
-      writeHideAmounts(!prev)
-      return !prev
-    })
+    setAmountsHidden(!hideAmounts)
   }
   const amountFormat = hideAmounts ? maskCurrency : formatCurrency
   const setCategory = useSetCategory()
@@ -316,6 +295,7 @@ export default function DashboardPage() {
             <BudgetLeftCard month={selectedMonth} hidden={hideAmounts} />
             <UpcomingBillsCard hidden={hideAmounts} />
           </div>
+          <InsightsCard month={selectedMonth} current={monthTxns} />
           <AccountsCard hidden={hideAmounts} />
 
           {/* Spend breakdown donut */}

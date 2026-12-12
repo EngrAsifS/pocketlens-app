@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { CategoryBadge } from '@/components/finance/CategoryBadge'
+import { BillsCalendar, ProjectedBalanceCard } from '@/components/finance/BillsCalendar'
 import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
 import { ErrorState } from '@/components/ErrorState'
 import {
@@ -23,8 +24,10 @@ import {
 } from '@/data/hooks'
 import type { RecurringSeriesCard } from '@/data/recurring'
 import { formatAmount, formatCurrency } from '@/lib/money'
-import { formatShortDate } from '@/lib/dates'
+import { daysBetween, formatShortDate, toISODate } from '@/lib/dates'
+import { priceChange } from '@/lib/recurring'
 import { CountUp } from '@/lib/motion'
+import { cn } from '@/lib/utils'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Transaction } from '@/types/domain'
 
@@ -50,6 +53,14 @@ function merchantTintClass(key: string): { bg: string; text: string } {
     : { bg: 'bg-secondary/10', text: 'text-secondary' }
 }
 
+function nextLabel(nextISO: string): string {
+  const days = daysBetween(toISODate(new Date()), nextISO)
+  if (days < 0) return `expected ${formatShortDate(nextISO)}, not seen yet`
+  if (days === 0) return 'next charge today'
+  if (days === 1) return 'next charge tomorrow'
+  return `next charge ${formatShortDate(nextISO)} (in ${days} days)`
+}
+
 export default function RecurringChargesPage() {
   const recurringQuery = useRecurringSeries()
   const { data: series = [], isLoading } = recurringQuery
@@ -70,6 +81,7 @@ export default function RecurringChargesPage() {
   function card(s: RecurringSeriesCard) {
     const cat = s.occurrences[s.occurrences.length - 1]?.categories
     const tint = merchantTintClass(s.merchantKey)
+    const change = priceChange(s)
     return (
       <div key={s.merchantKey} className="card-surface p-4">
         <div className="flex items-start gap-3">
@@ -93,7 +105,17 @@ export default function RecurringChargesPage() {
               <span>
                 {s.count}× · last {formatShortDate(s.lastDate)}
               </span>
-              <span>· next ~{formatShortDate(s.nextExpected)}</span>
+              <span className="font-medium text-foreground">{nextLabel(s.nextExpected)}</span>
+              {change && (
+                <span
+                  className={cn(
+                    'rounded-full px-2 py-0.5 font-semibold',
+                    change.to > change.from ? 'bg-warning/15 text-warning' : 'bg-secondary/15 text-secondary',
+                  )}
+                >
+                  {change.to > change.from ? 'Price up' : 'Price down'} {formatAmount(change.from)} → {formatAmount(change.to)}
+                </span>
+              )}
               {cat && <CategoryBadge category={cat} />}
             </div>
           </div>
@@ -102,27 +124,30 @@ export default function RecurringChargesPage() {
           </p>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex items-center gap-1 overflow-x-auto">
           {s.status !== 'confirmed' && (
             <Button
               size="sm"
               variant="outline"
+              className="h-8 shrink-0 px-2.5"
               onClick={() => setStatus.mutate({ merchantKey: s.merchantKey, status: 'confirmed' })}
               disabled={setStatus.isPending}
             >
               <CheckCircle2 className="mr-1.5 h-4 w-4" /> Confirm
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => setPickFor(s)}>
-            <Tag className="mr-1.5 h-4 w-4" /> Categorize
+          <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2.5" aria-label="Categorize" onClick={() => setPickFor(s)}>
+            <Tag className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Categorize</span>
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            className="h-8 shrink-0 px-2.5"
+            aria-label="Ignore"
             onClick={() => setStatus.mutate({ merchantKey: s.merchantKey, status: 'ignored' })}
             disabled={setStatus.isPending}
           >
-            <EyeOff className="mr-1.5 h-4 w-4" /> Ignore
+            <EyeOff className="h-4 w-4 sm:mr-1.5" /> <span className="hidden sm:inline">Ignore</span>
           </Button>
           {/* Remove is a destructive action — tucked into an overflow menu to reduce clutter */}
           <DropdownMenu>
@@ -159,6 +184,13 @@ export default function RecurringChargesPage() {
           regular schedule.
         </p>
       </div>
+
+      {!isLoading && active.length > 0 && (
+        <>
+          <ProjectedBalanceCard series={active} />
+          <BillsCalendar series={active} />
+        </>
+      )}
 
       {!isLoading && active.length > 0 && (
         <div className="card-surface p-5">

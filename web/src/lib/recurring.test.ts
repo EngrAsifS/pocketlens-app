@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectRecurringSeries } from './recurring'
+import { detectRecurringIncome, detectRecurringSeries, priceChange, projectOccurrences, type RecurringSeries } from './recurring'
 import { makeTxn } from '@/test/factories'
 
 // Build a series of `n` charges for `merchant`, `amount`, starting `startISO`, every `gap` days.
@@ -62,5 +62,50 @@ describe('detectRecurringSeries', () => {
     const b = seriesOf('Bpp', 5, '2026-02-01', 7, 4) // last ~2026-02-22, next sooner
     const s = detectRecurringSeries([...a, ...b])
     expect(s.map((x) => x.displayName)).toEqual(['Bpp', 'App'])
+  })
+})
+
+describe('projections', () => {
+  const base = (over: Partial<RecurringSeries>): RecurringSeries => ({
+    merchantKey: 'k',
+    displayName: 'K',
+    cadence: 'monthly',
+    cadenceDays: 30,
+    avgAmount: 10,
+    count: 3,
+    lastDate: '2026-11-16',
+    nextExpected: '2026-12-16',
+    occurrences: [],
+    ...over,
+  })
+
+  it('projects monthly bills on the same day of each month', () => {
+    const occ = projectOccurrences([base({})], '2026-12-01', '2027-02-28')
+    expect(occ.map((o) => o.date)).toEqual(['2026-12-16', '2027-01-16', '2027-02-16'])
+  })
+
+  it('keeps an overdue bill once within the grace window, then steps forward', () => {
+    const occ = projectOccurrences([base({ cadence: 'weekly', cadenceDays: 7, nextExpected: '2026-12-08' })], '2026-12-10', '2026-12-20', 5)
+    expect(occ.map((o) => o.date)).toEqual(['2026-12-08', '2026-12-15'])
+  })
+
+  it('flags a price increase on the latest charge', () => {
+    const s = base({ occurrences: [makeTxn({ amount: 15 }), makeTxn({ amount: 15 }), makeTxn({ amount: 17 })] })
+    expect(priceChange(s)).toEqual({ from: 15, to: 17 })
+    const flat = base({ occurrences: [makeTxn({ amount: 15 }), makeTxn({ amount: 15.2 })] })
+    expect(priceChange(flat)).toBeNull()
+  })
+
+  it('detects recurring income from credits, ignoring transfers', () => {
+    const pay = ['2026-10-03', '2026-10-17', '2026-10-31', '2026-11-14'].map((d, i) =>
+      makeTxn({ id: `p${i}`, amount: -2000, merchant_name: 'Payroll', effective_date: d }),
+    )
+    const xfer = ['2026-10-01', '2026-11-01', '2026-12-01'].map((d, i) =>
+      makeTxn({ id: `x${i}`, amount: -500, merchant_name: 'From savings', effective_date: d, transfer_group_id: 'g' }),
+    )
+    const inc = detectRecurringIncome([...pay, ...xfer])
+    expect(inc).toHaveLength(1)
+    expect(inc[0].cadence).toBe('biweekly')
+    expect(inc[0].avgAmount).toBe(2000)
   })
 })

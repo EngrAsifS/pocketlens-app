@@ -9,7 +9,7 @@
 // the mutation succeeds; each fully swallows its own errors so it can't reject.
 
 import { supabase } from '@/lib/supabase'
-import { formatCurrency } from '@/lib/money'
+import { formatCurrencyRaw } from '@/lib/money'
 import { displayName } from '@/types/domain'
 import type { ActivityEntry, ActivityInsert, Transaction, UUID } from '@/types/domain'
 import { addRule, categoryNameById, deleteRule } from './categories'
@@ -193,7 +193,7 @@ export async function logSetBudget(
       action_type: 'set_budget',
       entity_type: 'budget',
       entity_id: budgetId,
-      summary: `Set ${name} budget to ${formatCurrency(afterLimit)}`,
+      summary: `Set ${name} budget to ${formatCurrencyRaw(afterLimit)}`,
       before: { category_id: categoryId, monthly_limit: beforeLimit },
       after: { category_id: categoryId, monthly_limit: afterLimit },
     })
