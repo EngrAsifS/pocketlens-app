@@ -9,12 +9,16 @@ export function Amount({
   value,
   currency = 'USD',
   className,
+  hideDebitSign = false,
 }: {
   value: number
   currency?: string
   className?: string
+  /** Dense lists (Mint/Rocket Money style): spend shows as plain "$6.50"; income keeps
+   *  its "+" and color, so direction is still never conveyed by color alone. */
+  hideDebitSign?: boolean
 }) {
-  const sign = value === 0 ? '' : isDebit(value) ? '-' : '+'
+  const sign = value === 0 ? '' : isDebit(value) ? (hideDebitSign ? '' : '-') : '+'
   return (
     <span className={cn('tabular-nums', amountColorClass(value), className)}>
       {sign}

@@ -545,26 +545,36 @@ export default function BudgetsPage() {
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                   <span className="eyebrow mb-1">Budget Progress</span>
-                  <CountUp
-                    value={totalSpent}
-                    format={wholeCurrencyFmt.format}
-                    className="text-hero-number text-foreground"
-                  />
+                  {/* Lead with what's LEFT (YNAB / Rocket Money style), not what's spent. */}
+                  <span className={totalOver ? 'text-destructive' : 'text-foreground'}>
+                    <CountUp
+                      value={Math.abs(totalLimit - totalSpent)}
+                      format={wholeCurrencyFmt.format}
+                      className="text-hero-number"
+                    />
+                  </span>
                   <span className="mt-1 text-sm text-muted-foreground">
-                    of {wholeCurrencyFmt.format(totalLimit)} budgeted
+                    {totalOver ? 'over' : 'left'} · {wholeCurrencyFmt.format(totalSpent)} of{' '}
+                    {wholeCurrencyFmt.format(totalLimit)}
                   </span>
                   <div
                     className={cn(
                       'mt-3 flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold',
                       totalOver
                         ? 'border-destructive/20 bg-destructive/10 text-destructive'
-                        : 'border-secondary/20 bg-secondary/10 text-secondary',
+                        : overCount > 0
+                          ? 'border-warning/20 bg-warning/10 text-warning'
+                          : 'border-secondary/20 bg-secondary/10 text-secondary',
                     )}
                   >
-                    {totalOver
+                    {totalOver || overCount > 0
                       ? <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
                       : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
-                    {totalOver ? 'Over Budget' : 'On Track'}
+                    {totalOver
+                      ? 'Over Budget'
+                      : overCount > 0
+                        ? `${overCount} ${overCount === 1 ? 'category' : 'categories'} over`
+                        : 'On Track'}
                   </div>
                 </div>
               </div>
@@ -614,16 +624,22 @@ export default function BudgetsPage() {
                   <CategoryIconWell category={c} />
                   <span className="truncate text-sm font-medium text-foreground">{c.name}</span>
                 </div>
-                <div className="flex items-baseline justify-between gap-1">
-                  <span className="text-base font-semibold text-foreground">
-                    {formatCurrency(spent)}
+                {/* Headline = money left (or over), like YNAB's Available column. */}
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span className={cn('text-base font-semibold', spent > limit ? 'text-destructive' : 'text-foreground')}>
+                    {formatCurrency(Math.abs(limit - spent))}
+                    <span className="ml-1 text-xs font-medium text-muted-foreground">
+                      {spent > limit ? 'over' : 'left'}
+                    </span>
                   </span>
                   <span className={cn('text-xs font-medium', pace.textClass)}>{pace.label}</span>
                 </div>
                 <ProgressBar value={pct * 100} fillClassName={pace.barClass} />
-                <div className="flex justify-between text-xs text-muted-foreground">
+                <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                  <span>
+                    <span>{formatCurrency(spent)}</span> of <span>{formatCurrency(limit)}</span>
+                  </span>
                   <span>{Math.round(pct * 100)}%</span>
-                  <span>{formatCurrency(limit)}</span>
                 </div>
               </button>
             )

@@ -11,6 +11,7 @@ import { ErrorState } from '@/components/ErrorState'
 import { CategoryPickerDialog } from '@/components/finance/CategoryPickerDialog'
 import { SpendDonutChart } from '@/components/finance/SpendDonutChart'
 import { TrendAreaChart } from '@/components/finance/TrendAreaChart'
+import { AccountsCard, BudgetLeftCard, UpcomingBillsCard } from '@/components/finance/DashboardWidgets'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   useCurrentNetWorth,
@@ -80,6 +81,8 @@ export default function DashboardPage() {
     selectedMonth.getMonth() === todayMonth.getMonth()
 
   const monthTxnsQuery = useTransactionsMonth(selectedMonth)
+  // Previous month, for the "vs last month" comparison under the hero number.
+  const prevMonthQuery = useTransactionsMonth(addMonths(selectedMonth, -1))
   const recentQuery = useRecent(8)
   const currentNwQuery = useCurrentNetWorth()
   const profileQuery = useMyProfile()
@@ -150,6 +153,20 @@ export default function DashboardPage() {
     const ceil = max * 1.08
     return [floor, ceil]
   }, [spendLine])
+
+  // Spend vs the same point last month (Mint-style). Current month compares through
+  // today's day-of-month; past months compare whole months.
+  const vsLastMonth = useMemo(() => {
+    const prev = prevMonthQuery.data
+    if (!prev || monthLoading) return null
+    const throughDay = isCurrentMonth ? new Date().getDate() : 31
+    const prevAtDay = cumulativeSpend(prev)
+      .filter((p) => p.day <= throughDay)
+      .reduce((_, p) => p.total, 0)
+    if (prevAtDay <= 0) return null
+    const delta = netSpend - prevAtDay
+    return Math.abs(delta) < 1 ? null : delta
+  }, [prevMonthQuery.data, monthLoading, isCurrentMonth, netSpend])
 
   const netWorth = currentNw ? Number(currentNw.net_worth) : null
 
@@ -234,6 +251,17 @@ export default function DashboardPage() {
                   className="text-hero-number text-foreground"
                 />
               )}
+              {vsLastMonth != null && !hideAmounts && (
+                <p
+                  className={cn(
+                    'mt-1 text-sm font-medium',
+                    vsLastMonth <= 0 ? 'text-money-income' : 'text-warning',
+                  )}
+                >
+                  {formatCurrency(Math.abs(vsLastMonth))} {vsLastMonth <= 0 ? 'less' : 'more'} than{' '}
+                  {isCurrentMonth ? 'this time last month' : 'the month before'}
+                </p>
+              )}
             </div>
 
             {/* Cumulative spend line chart */}
@@ -282,6 +310,13 @@ export default function DashboardPage() {
               />
             </Link>
           </section>
+
+          {/* Budget left + upcoming bills, then accounts (Mint / Rocket Money overview) */}
+          <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+            <BudgetLeftCard month={selectedMonth} hidden={hideAmounts} />
+            <UpcomingBillsCard hidden={hideAmounts} />
+          </div>
+          <AccountsCard hidden={hideAmounts} />
 
           {/* Spend breakdown donut */}
           <section className="card-surface p-5 space-y-3">

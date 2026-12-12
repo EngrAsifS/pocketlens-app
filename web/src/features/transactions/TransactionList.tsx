@@ -55,10 +55,12 @@ export function TransactionList({
 }) {
   const groups = useMemo(() => groupByDay(transactions), [transactions])
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {groups.map(([day, rows]) => (
         <section key={day}>
-          <h2 className="mb-3 text-xl font-medium text-foreground">{formatDayHeader(day)}</h2>
+          <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {formatDayHeader(day)}
+          </h2>
           <div className="overflow-hidden card-surface border border-border">
             {rows.map((t) => {
               // A reimbursement is a credit, but treat it as a contra-expense (not income):
@@ -77,7 +79,7 @@ export function TransactionList({
                 <button
                   key={t.id}
                   onClick={() => onSelect?.(t)}
-                  className="group flex w-full items-center gap-4 border-b border-border p-4 text-left transition-colors last:border-b-0 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                  className="group flex w-full items-center gap-3 border-b border-border px-3 py-2.5 text-left sm:px-4 transition-colors last:border-b-0 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
                 >
                   <span
                     aria-hidden="true"
@@ -87,14 +89,14 @@ export function TransactionList({
                         : undefined
                     }
                     className={cn(
-                      'flex h-12 w-12 shrink-0 items-center justify-center rounded-full',
+                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
                       !tintColor &&
                         (income
                           ? 'bg-secondary-container text-on-secondary-container'
                           : 'bg-surface-container-low text-primary'),
                     )}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-foreground transition-colors group-hover:text-primary">
@@ -118,7 +120,18 @@ export function TransactionList({
                           ))}
                         </>
                       ) : (
-                        <span className="truncate">{t.categories?.name ?? 'Uncategorized'}</span>
+                        t.categories?.name ? (
+                          <span className="truncate">{t.categories.name}</span>
+                        ) : (
+                          // Uncategorized gets a call-to-action chip so it stands out
+                          // from real categories (tapping the row opens the picker).
+                          <span className="rounded-full border border-dashed border-primary/60 px-2 py-px font-medium text-primary">
+                            Uncategorized
+                          </span>
+                        )
+                      )}
+                      {accountLabel && (
+                        <span className="hidden truncate text-muted-foreground/70 sm:inline">· {accountLabel}</span>
                       )}
                       {txnTags(t).map((tag) => (
                         <TagChip key={tag.id} tag={tag} />
@@ -127,13 +140,8 @@ export function TransactionList({
                         <span className="font-semibold text-warning">Pending</span>
                       )}
                     </div>
-                    {accountLabel && (
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground/60">
-                        {accountLabel}
-                      </p>
-                    )}
                   </div>
-                  <Amount value={t.amount} className="shrink-0 text-xl font-semibold" />
+                  <Amount value={t.amount} hideDebitSign className="shrink-0 text-base font-semibold" />
                 </button>
               )
             })}

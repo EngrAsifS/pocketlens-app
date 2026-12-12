@@ -46,7 +46,7 @@ export default function AppLayout() {
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <TopAppBar />
-      <main className="page-container flex-1 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-2 md:pb-10">
+      <main className="page-container flex-1 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-2 lg:pb-10">
         <PageTransition key={location.pathname}>
           <Outlet />
         </PageTransition>
