@@ -12,5 +12,5 @@ echo.
 echo Make sure LM Studio is running with a model loaded and the server started (Developer tab).
 echo.
 set /p FOLDER=Drag your statements folder here and press Enter: 
-python extract.py %FOLDER%
+python extract.py "%FOLDER:"=%"
 pause

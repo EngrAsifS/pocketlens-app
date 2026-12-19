@@ -19,7 +19,7 @@ The program then checks each statement adds up, removes duplicates where files o
 Double-click `run.bat` and drag your statements folder into the window. Or from a terminal:
 
 ```
-python extract.py "D:\Statements" --model qwen3.5-9b
+python extract.py "C:\Users\you\Downloads\All Banks Statements" --model qwen3.5-9b
 ```
 
 Each PDF page takes a few seconds to a minute. Results are cached per file in `_pocketlens\.cache`, so a rerun only reads new or changed files.
@@ -32,7 +32,9 @@ Each PDF page takes a few seconds to a minute. Results are cached per file in `_
 | `accounts\<account>.csv` | One per account. In PocketLens go to Import CSV, pick or create the account, choose "Negative = money out", and import. Only history older than what the account already has is added. |
 | `all-transactions.csv` | All accounts in the PocketLens export format (Date, Merchant, Category, Amount, Account, Notes), for PocketLens Ask |
 | `balances.csv` | Opening and closing balance per statement, plus month-end balances from CSV balance columns. "Adds up" shows whether the transactions match the balances. |
-| `review.txt` | Files that were skipped (not statements, unreadable, scanned images) and statements that don't add up. Check those. |
+| `review.txt` | Everything to check. **DUPLICATE FILE** means an exact copy (ignored). **DUPLICATE STATEMENT** means the same account and period in two files. **DUPLICATE TRANSACTIONS** means a count of transactions that appeared in two files and were kept once. **MISSING STATEMENT** means a gap between one statement's end and the next one's start. **MISSING MONTHS** means months with no statement and no transactions. It also lists statements that don't add up and files that were skipped (not statements, unreadable, scanned images). |
+| `coverage.csv` | Every account, month by month: transaction count, whether a statement covers it, which files, and a flag on missing months |
+| `duplicates-removed.csv` | Each dropped duplicate transaction and the one that was kept, with both file names |
 
 ## Privacy
 

@@ -394,18 +394,83 @@ def reconcile(account_type, opening, closing, total):
     return abs(expected - closing) < 0.015
 
 
+# ---------------------------------------------------------------- coverage
+
+def months_between(a, b):
+    """'YYYY-MM' strings from a to b inclusive."""
+    y, m = int(a[:4]), int(a[5:7])
+    out = []
+    while f"{y:04d}-{m:02d}" <= b:
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def ranges(months):
+    """['2024-01','2024-02','2024-05'] -> ['2024-01 to 2024-02', '2024-05']"""
+    out, start, prev = [], None, None
+    for mo in months:
+        if prev and months_between(prev, mo)[1:2] == [mo]:
+            prev = mo
+            continue
+        if start:
+            out.append(start if start == prev else f"{start} to {prev}")
+        start = prev = mo
+    if start:
+        out.append(start if start == prev else f"{start} to {prev}")
+    return out
+
+
+def check_coverage(name, items, rows, review):
+    """Flags gaps between statements and months with no data, per account."""
+    covered, files_by_month = set(), {}
+    spans = []
+    for rel, a in items:
+        ps, pe = to_date(a.get("period_start")), to_date(a.get("period_end"))
+        if pe and rel.lower().endswith(".pdf"):
+            ps = ps or pe.replace(day=1)
+            spans.append((ps, pe, rel))
+            for mo in months_between(ps.isoformat()[:7], pe.isoformat()[:7]):
+                covered.add(mo)
+                files_by_month.setdefault(mo, set()).add(rel)
+        for d, _, _ in a["transactions"]:
+            files_by_month.setdefault(d[:7], set()).add(rel)
+    # Statement gaps: the next statement should start within a few days of the previous end.
+    spans.sort()
+    for (s1, e1, r1), (s2, e2, r2) in zip(spans, spans[1:]):
+        if (s2 - e1).days > 5:
+            review.append(f"MISSING STATEMENT: {name} has no statement between {e1} ({r1}) and {s2} ({r2})")
+    counts = {}
+    for d, _, _ in rows:
+        counts[d[:7]] = counts.get(d[:7], 0) + 1
+    months = set(counts) | covered
+    if not months:
+        return []
+    out, empty = [], []
+    for mo in months_between(min(months), max(months)):
+        n = counts.get(mo, 0)
+        flag = ""
+        if mo not in covered and n == 0:
+            flag = "MISSING: no statement and no transactions"
+            empty.append(mo)
+        out.append([name, mo, n, "yes" if mo in covered else "no", "; ".join(sorted(files_by_month.get(mo, []))), flag])
+    if empty:
+        review.append(f"MISSING MONTHS: {name} has no data for {', '.join(ranges(empty))}")
+    return out
+
+
 # ---------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser(description="Turn a folder of statements into PocketLens CSVs with a local model.")
-    ap.add_argument("folder", help="statements folder (searched recursively)")
+    ap.add_argument("folder", nargs="+", help="statements folder (searched recursively); spaces are fine")
     ap.add_argument("--out", help="output folder (default: <folder>/_pocketlens)")
     ap.add_argument("--model", default="", help="model name (default: the first one the server lists)")
     ap.add_argument("--url", default="", help="model server (default: LM Studio :1234, else Ollama :11434)")
     ap.add_argument("--api", choices=["ollama", "openai"], help="force the API style")
     args = ap.parse_args()
 
-    folder = Path(args.folder.strip().strip('"')).expanduser().resolve()
+    folder = Path(" ".join(args.folder).strip().strip('"')).expanduser().resolve()
     if not folder.is_dir():
         sys.exit(f"Not a folder: {folder}")
     out = Path(args.out).expanduser().resolve() if args.out else folder / "_pocketlens"
@@ -430,11 +495,16 @@ def main():
               if p.suffix.lower() in (".xlsx", ".xls", ".ofx", ".qfx", ".qbo")]
     print(f"{len(wanted)} PDF/CSV file(s) found")
 
-    results = []
+    results, seen_hash = [], {}
     for i, p in enumerate(wanted, 1):
         rel = str(p.relative_to(folder))
-        cached = cache / f"{hashlib.sha256(p.read_bytes()).hexdigest()[:24]}-v{VERSION}.json"
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()[:24]
+        cached = cache / f"{digest}-v{VERSION}.json"
         print(f"[{i}/{len(wanted)}] {rel}", flush=True)
+        if digest in seen_hash:
+            review.append(f"DUPLICATE FILE: {rel} is an exact copy of {seen_hash[digest]} (ignored)")
+            continue
+        seen_hash[digest] = rel
         try:
             if cached.exists():
                 res = json.loads(cached.read_text(encoding="utf-8"))
@@ -480,8 +550,16 @@ def main():
         for k in sorted(amap):
             w.writerow({c: amap[k].get(c, "") for c in w.fieldnames})
 
-    balances, all_rows = [], []
+    balances, all_rows, dup_rows, coverage = [], [], [], []
     for name, items in sorted(accounts.items()):
+        # Two files that are the same statement (same account, same period), e.g. a re-download.
+        periods = {}
+        for rel, a in items:
+            if rel.lower().endswith(".pdf") and a.get("period_end"):
+                periods.setdefault((a.get("period_start", ""), a["period_end"]), []).append(rel)
+        for (ps, pe), rels in sorted(periods.items()):
+            if len(rels) > 1:
+                review.append(f"DUPLICATE STATEMENT: {name} {ps or '?'} to {pe} is in {len(rels)} files: {', '.join(rels)} (transactions counted once)")
         merged = []  # (date, desc, amount, file)
         by_amount = {}  # amount -> indexes into merged
         # Statements before CSVs, so the statement's wording wins when both cover a period.
@@ -500,6 +578,7 @@ def main():
                     merged.append((d, desc, amt, rel))
                 else:
                     used.add(dup)
+                    dup_rows.append([name, d, desc, f"{amt:.2f}", rel, merged[dup][0], merged[dup][1], merged[dup][3]])
             ok = reconcile(a.get("account_type"), a.get("opening_balance"), a.get("closing_balance"), total)
             if a.get("opening_balance") is not None or a.get("closing_balance") is not None:
                 balances.append([name, a.get("period_start", ""), a.get("period_end", ""), a.get("opening_balance"),
@@ -513,6 +592,7 @@ def main():
             for d, bal in sorted(month_end.values()):
                 balances.append([name, "", d, None, bal, "", "from the file's balance column", rel])
         rows = sorted((d, desc, amt) for d, desc, amt, _ in merged)
+        coverage += check_coverage(name, items, rows, review)
         safe = re.sub(r"[^\w\- ]+", "", name).strip().replace(" ", "-") or "account"
         with open(out / "accounts" / f"{safe}.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -522,6 +602,16 @@ def main():
         all_rows += [(d, desc, amt, name) for d, desc, amt in rows]
         print(f"  {name}: {len(rows)} transactions" + (f", {rows[0][0]} to {rows[-1][0]}" if rows else ""))
 
+    with open(out / "duplicates-removed.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Account", "Date", "Description", "Amount", "Dropped from file", "Kept date", "Kept description", "Kept from file"])
+        w.writerows(sorted(dup_rows))
+    if dup_rows:
+        review.append(f"DUPLICATE TRANSACTIONS: {len(dup_rows)} transaction(s) appeared in two files and were kept once; see duplicates-removed.csv")
+    with open(out / "coverage.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Account", "Month", "Transactions", "Covered by statement", "Files", "Flag"])
+        w.writerows(coverage)
     with open(out / "all-transactions.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Date", "Merchant", "Category", "Amount", "Account", "Notes"])
