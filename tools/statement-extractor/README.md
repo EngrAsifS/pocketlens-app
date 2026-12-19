@@ -24,6 +24,14 @@ python extract.py "C:\Users\you\Downloads\All Banks Statements" --model qwen3.5-
 
 Each PDF page takes a few seconds to a minute. Results are cached per file in `_pocketlens\.cache`, so a rerun only reads new or changed files.
 
+## Speed
+
+The model writes out every transaction, so a busy statement page takes tens of seconds even on a good GPU. Years of statements can take hours, so leave it running. It's safe to stop at any time: finished files are kept, and the next run picks up where it stopped. Each line shows the seconds and tokens/s for that file. The three things that matter most:
+
+1. **Thinking off.** Qwen 3.5 can "think" before answering, which writes thousands of extra words per page. The program asks for thinking off, but LM Studio may ignore that. If you see the WARNING line, turn thinking off for the model in LM Studio's model settings. If your version has no such switch, load a model without thinking (for example Gemma 4 12B).
+2. **All of the model on the GPU.** In the model's load settings, drag **GPU Offload** to the maximum. Under about 20 tokens/s usually means part of the model is running on the CPU.
+3. **Context Length 16384.** Bigger is slower and uses more VRAM. Smaller cuts pages off.
+
 ## Output (in `<your folder>\_pocketlens`)
 
 | File | What to do with it |

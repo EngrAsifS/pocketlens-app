@@ -17,6 +17,7 @@ import io
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -28,15 +29,16 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 VERSION = 2  # bump to invalidate cached results when the prompts change
 
+# Short keys: the model writes these for every transaction, so fewer tokens = faster.
 TXN = {
     "type": "object",
     "properties": {
-        "account": {"type": "string"},
-        "date": {"type": "string"},
-        "description": {"type": "string"},
-        "amount": {"type": "number"},
+        "d": {"type": "string"},
+        "desc": {"type": "string"},
+        "amt": {"type": "number"},
+        "acct": {"type": "string"},
     },
-    "required": ["account", "date", "description", "amount"],
+    "required": ["d", "desc", "amt", "acct"],
 }
 ACCOUNT = {
     "type": "object",
@@ -87,14 +89,15 @@ CSV_MAP = {
                  "money_out_is_negative", "day_first"],
 }
 
-RULES = """Rules:
-- Dates as YYYY-MM-DD. Statements often print only month and day: take the year from the statement period (a December transaction on a January statement is from the previous year).
-- amount from the account holder's point of view: money out (purchase, fee, interest charged, withdrawal, transfer out, payment sent) is NEGATIVE; money in (deposit, refund, credit card payment received, salary, interest earned) is POSITIVE.
+RULES = """Each transaction is {"d": date, "desc": description, "amt": amount, "acct": account}.
+Rules:
+- d: date as YYYY-MM-DD. Statements often print only month and day: take the year from the statement period (a December transaction on a January statement is from the previous year).
+- amt from the account holder's point of view: money out (purchase, fee, interest charged, withdrawal, transfer out, payment sent) is NEGATIVE; money in (deposit, refund, credit card payment received, salary, interest earned) is POSITIVE.
 - For credit cards use the transaction date (first date column), not the posting date.
-- description: merchant or payee text as printed, without the dates and amount.
+- desc: merchant or payee text as printed, without the dates and amount.
 - Never include subtotals, totals, previous/new/opening/closing balance lines, minimum payment, interest rate tables, rewards summaries or headings.
 - [ACCT ...1234] is an account or card number ending in 1234; [NUM], [ADDRESS], [PHONE], [EMAIL] are removed private details.
-- account (on each transaction): the last4 of the account it belongs to when the statement covers more than one account, otherwise ""."""
+- acct: the last4 of the account it belongs to when the statement covers more than one account, otherwise ""."""
 
 
 def pdf_first_prompt(text, hint):
@@ -147,6 +150,7 @@ The file is stored at: {hint}
 class LocalModel:
     def __init__(self, url, model, api):
         self.url, self.model, self.api = url.rstrip("/"), model, api
+        self.tokens, self.seconds, self.warned = 0, 0.0, False
 
     @staticmethod
     def detect(url, api):
@@ -170,15 +174,31 @@ class LocalModel:
     def ask(self, prompt, schema):
         system = "You extract data from bank statements into JSON. Reply with JSON only."
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        start = time.time()
         if self.api == "ollama":
             body = {"model": self.model, "stream": False, "think": False, "format": schema,
                     "options": {"temperature": 0, "num_ctx": 16384}, "messages": msgs}
-            content = self._post("/api/chat", body)["message"]["content"]
+            data = self._post("/api/chat", body)
+            msg, used = data["message"], data.get("eval_count") or 0
         else:
             body = {"model": self.model, "temperature": 0, "max_tokens": 8000, "messages": msgs,
+                    # Thinking makes the model write pages of reasoning before the answer.
+                    "chat_template_kwargs": {"enable_thinking": False},
                     "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
-            content = self._post("/v1/chat/completions", body)["choices"][0]["message"]["content"]
+            data = self._post("/v1/chat/completions", body)
+            msg, used = data["choices"][0]["message"], (data.get("usage") or {}).get("completion_tokens") or 0
+        self.tokens += used
+        self.seconds += time.time() - start
+        content = msg.get("content") or ""
+        thinking = msg.get("reasoning_content") or msg.get("reasoning") or msg.get("thinking") or ("<think>" in content)
+        if thinking and not self.warned:
+            self.warned = True
+            print("   WARNING: the model is 'thinking' before every answer, which makes this several times slower.\n"
+                  "   Turn thinking off for this model in LM Studio (see README, 'Speed'), then run again; finished files are kept.")
         return parse_json(content)
+
+    def speed(self):
+        return f"{self.tokens / self.seconds:.0f} tokens/s" if self.seconds and self.tokens else ""
 
     def _post(self, path, body):
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -296,11 +316,11 @@ def read_pdf(path, rel, model):
     for t in txns:
         target = accounts[0]
         if len(accounts) > 1:
-            target = next((a for a in accounts if a.get("last4") and a["last4"] in str(t.get("account", ""))), accounts[0])
-        d = fix_year(to_date(t.get("date")), pend)
-        amt = money(t.get("amount"))
+            target = next((a for a in accounts if a.get("last4") and a["last4"] in str(t.get("acct", t.get("account", "")))), accounts[0])
+        d = fix_year(to_date(t.get("d", t.get("date"))), pend)
+        amt = money(t.get("amt", t.get("amount")))
         if d and amt is not None:
-            target["transactions"].append((d.isoformat(), clean_desc(t.get("description")), round(amt, 2)))
+            target["transactions"].append((d.isoformat(), clean_desc(t.get("desc", t.get("description"))), round(amt, 2)))
     return {"accounts": accounts}
 
 
@@ -498,7 +518,8 @@ def main():
     print(f"Using {model_name} at {url}")
     model = LocalModel(url, model_name, api)
 
-    files = sorted(p for p in folder.rglob("*") if p.is_file() and out not in p.parents)
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and out not in p.parents
+                   and "_pocketlens" not in p.relative_to(folder).parts)  # never read our own output
     wanted = [p for p in files if p.suffix.lower() in (".pdf", ".csv")]
     review = [f"{p.relative_to(folder)}: skipped, only PDF and CSV are read" for p in files
               if p.suffix.lower() in (".xlsx", ".xls", ".ofx", ".qfx", ".qbo")]
@@ -509,20 +530,25 @@ def main():
         rel = str(p.relative_to(folder))
         digest = hashlib.sha256(p.read_bytes()).hexdigest()[:24]
         cached = cache / f"{digest}-v{VERSION}.json"
-        print(f"[{i}/{len(wanted)}] {rel}", flush=True)
+        print(f"[{i}/{len(wanted)}] {rel}", end="", flush=True)
+        t0, tok0 = time.time(), model.tokens
         if digest in seen_hash:
             review.append(f"DUPLICATE FILE: {rel} is an exact copy of {seen_hash[digest]} (ignored)")
+            print("  (duplicate, skipped)")
             continue
         seen_hash[digest] = rel
         try:
             if cached.exists():
                 res = json.loads(cached.read_text(encoding="utf-8"))
+                print("  (done before)")
             else:
                 res = (read_pdf if p.suffix.lower() == ".pdf" else read_csv_file)(p, rel, model)
                 cached.write_text(json.dumps(res), encoding="utf-8")
+                rate = (model.tokens - tok0) / max(time.time() - t0, 0.01)
+                print(f"  {time.time() - t0:.0f} s, {rate:.0f} tokens/s")
         except Exception as e:  # keep going; it is listed in review.txt
             review.append(f"{rel}: could not read ({e})")
-            print(f"   skipped: {e}")
+            print(f"\n   skipped: {e}")
             continue
         if res.get("skip"):
             review.append(f"{rel}: skipped, {res['skip']}")
@@ -633,6 +659,8 @@ def main():
             w.writerow(b)
     (out / "review.txt").write_text("\n".join(review) or "Nothing to review.", encoding="utf-8")
 
+    if model.speed():
+        print(f"\nModel speed: {model.speed()}. Under about 20 tokens/s usually means the model isn't fully on the GPU (see README, 'Speed').")
     print(f"\nDone: {len(accounts)} account(s), {len(all_rows)} transactions, {len(review)} item(s) in review.txt")
     print(f"Output: {out}")
     print("To rename, merge or drop accounts: edit account-map.csv (Name in PocketLens / Include) and run again. Reruns are quick.")
