@@ -23,6 +23,9 @@ from pathlib import Path
 
 from redact import redact_text
 
+# Talk to the local server directly, never through a system/corporate proxy.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 VERSION = 2  # bump to invalidate cached results when the prompts change
 
 TXN = {
@@ -147,16 +150,18 @@ class LocalModel:
 
     @staticmethod
     def detect(url, api):
-        candidates = [url] if url else ["http://localhost:1234", "http://localhost:11434"]
+        candidates = [url] if url else ["http://127.0.0.1:1234", "http://localhost:1234", "http://127.0.0.1:11434"]
+        errors = []
         for u in candidates:
             for path, kind in (("/v1/models", "openai"), ("/api/tags", "ollama")):
                 try:
-                    with urllib.request.urlopen(u.rstrip("/") + path, timeout=3) as r:
+                    with OPENER.open(u.rstrip("/") + path, timeout=10) as r:
                         data = json.load(r)
                     names = [m.get("id") or m.get("name") for m in data.get("data", data.get("models", []))]
                     return u, api or kind, [n for n in names if n and "embed" not in n.lower()]
-                except Exception:
-                    continue
+                except Exception as e:
+                    errors.append(f"{u}{path}: {e}")
+        print("Tried:\n  " + "\n  ".join(errors))
         return None, None, []
 
     def ask(self, prompt, schema):
@@ -175,7 +180,7 @@ class LocalModel:
     def _post(self, path, body):
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=1800) as r:
+            with OPENER.open(req, timeout=1800) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"model server said {e.code}: {e.read().decode(errors='replace')[:300]}") from None
@@ -482,7 +487,8 @@ def main():
 
     url, api, names = LocalModel.detect(args.url, args.api)
     if not url:
-        sys.exit("No local model server found. In LM Studio: load a model, open the Developer tab and start the server. Or pass --url.")
+        sys.exit("No local model server found. In LM Studio open the Developer tab (green >_ icon on the left), switch Status to Running and load a model.\n"
+                 "Check: http://127.0.0.1:1234/v1/models should open in your browser. A different port? Pass --url http://127.0.0.1:PORT")
     model_name = args.model or (names[0] if names else "")
     if not model_name:
         sys.exit("The model server lists no models. Load one in LM Studio or pass --model.")
