@@ -55,6 +55,7 @@ document.getElementById('map').onclick = async () => {
   const r = await run('map');
   if (r) show('Saved a page map to Downloads/PocketLens/. Every digit is replaced with #. Send it to Claude so it can tune this bank.');
 };
+document.getElementById('redact').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('redact.html') });
 document.getElementById('reset').onclick = async () => {
   await chrome.runtime.sendMessage({ kind: 'reset' });
   refresh();
