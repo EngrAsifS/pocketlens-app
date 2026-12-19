@@ -150,6 +150,9 @@ class LocalModel:
 
     @staticmethod
     def detect(url, api):
+        if url:  # accept what LM Studio shows, e.g. http://localhost:3541/v1
+            url = re.sub(r"/v1/?$", "", url.strip().rstrip("/"))
+            url = url if "://" in url else "http://" + url
         candidates = [url] if url else ["http://127.0.0.1:1234", "http://localhost:1234", "http://127.0.0.1:11434"]
         errors = []
         for u in candidates:

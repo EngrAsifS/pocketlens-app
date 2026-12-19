@@ -12,5 +12,9 @@ echo.
 echo Make sure LM Studio is running with a model loaded and the server started (Developer tab).
 echo.
 set /p FOLDER=Drag your statements folder here and press Enter: 
-python extract.py "%FOLDER:"=%"
+set SERVER=
+if exist server.txt set /p SERVER=<server.txt
+if "%SERVER%"=="" set /p SERVER=LM Studio server address shown in its Developer tab (Enter = auto-detect): 
+if not "%SERVER%"=="" echo %SERVER%>server.txt
+if "%SERVER%"=="" (python extract.py "%FOLDER:"=%") else (python extract.py "%FOLDER:"=%" --url %SERVER%)
 pause
