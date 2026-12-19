@@ -115,26 +115,80 @@
     sel.dispatchEvent(new Event('input', { bubbles: true }));
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   }
+  // When the period picker chooses one statement at a time (for example Canadian Tire's
+  // month-by-month list), the Download/View button has no date next to it. Press it once,
+  // naming the file after the chosen period.
+  async function downloadCurrent(label) {
+    const btns = [...document.querySelectorAll('a,button,[role=button],[role=link]')].filter((b) => {
+      const t = textOf(b) || b.getAttribute('aria-label') || '';
+      return visible(b) && ACTION.test(t) && !AVOID.test(t) && t.length < 60;
+    });
+    if (!btns.length) return 0;
+    const best = btns.find((b) => /download|télécharg|pdf/i.test(textOf(b) || b.getAttribute('aria-label') || '')) || btns[0];
+    lastClickText = label; lastClickAt = Date.now();
+    best.click();
+    await sleep(4000);
+    const close = [...document.querySelectorAll('[role=dialog] button,[aria-modal=true] button')].find((b) => /close|fermer|×|done/i.test(textOf(b) || b.getAttribute('aria-label') || ''));
+    if (close) { close.click(); await sleep(500); }
+    return 1;
+  }
+  async function afterPick(label) {
+    await sleep(3500);
+    const n = await grabAll();
+    return n || downloadCurrent(label);
+  }
+  const isPeriod = (t) => YEAR.test(t) || MONTH.test(t) || DATEISH.test(t);
+
+  // Custom drop-downs (not <select>): open, read the month/year options, pick each in turn.
+  function customPickers() {
+    return [...document.querySelectorAll('[role=combobox],[aria-haspopup=listbox],[aria-haspopup=true],[aria-haspopup=menu]')]
+      .filter((el) => visible(el) && el.tagName !== 'SELECT' && !AVOID.test(textOf(el)));
+  }
+  function openOptions() {
+    return [...document.querySelectorAll('[role=option],[role=menuitem],[role=menuitemradio],[role=listbox] li')]
+      .filter((o) => visible(o) && isPeriod(textOf(o)));
+  }
+  async function walkCustom(picker) {
+    picker.click(); await sleep(800);
+    const labels = openOptions().map(textOf);
+    if (!labels.length) { picker.click(); await sleep(300); return 0; }
+    // Close the menu again before starting.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    let total = 0;
+    for (let i = 0; i < labels.length; i++) {
+      await progress(`${i + 1}/${labels.length}`);
+      picker.click(); await sleep(800);
+      const opt = openOptions().find((o) => textOf(o) === labels[i]);
+      if (!opt) continue;
+      opt.click();
+      total += await afterPick(labels[i]);
+    }
+    return total;
+  }
+
   async function walkPeriods() {
     let total = 0;
-    const selects = [...document.querySelectorAll('select')].filter((s) => visible(s) && [...s.options].filter((o) => YEAR.test(o.text) || MONTH.test(o.text)).length >= 2);
+    const selects = [...document.querySelectorAll('select')].filter((s) => visible(s) && [...s.options].filter((o) => isPeriod(o.text)).length >= 2);
     for (const sel of selects) {
-      for (const opt of [...sel.options]) {
-        if (!(YEAR.test(opt.text) || MONTH.test(opt.text))) continue;
-        setSelect(sel, opt.value);
-        await sleep(3500);
-        total += await grabAll();
+      const opts = [...sel.options].filter((o) => isPeriod(o.text));
+      for (let i = 0; i < opts.length; i++) {
+        await progress(`${i + 1}/${opts.length}`);
+        setSelect(sel, opts[i].value);
+        total += await afterPick(opts[i].text);
       }
     }
     if (!selects.length) {
+      for (const picker of customPickers()) total += await walkCustom(picker);
+    }
+    if (!total) {
       const yearButtons = [...document.querySelectorAll('button,[role=tab],a')].filter((b) => visible(b) && /^\s*(19|20)\d{2}\s*$/.test(textOf(b)));
       for (const b of yearButtons) {
         b.click();
-        await sleep(3500);
-        total += await grabAll();
+        total += await afterPick(textOf(b));
       }
       if (!yearButtons.length) total += await grabAll();
     }
+    await progress('');
     return total;
   }
 

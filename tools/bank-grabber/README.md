@@ -19,7 +19,7 @@ Downloads your statements and exports from **Scotiabank, PC Financial and Canadi
 ## Use
 
 1. Log in to your bank and open its **statements / eStatements** page.
-2. Click the extension icon and press **Download every statement (all years)**. It goes through each year or period menu and opens each statement, and every PDF is saved. Keep the tab open; the icon badge shows progress.
+2. Click the extension icon and press **Download every statement (all years)**. It goes through the year or month picker (a normal drop-down or a custom one), picks each period in turn and presses that period's View/Download button. Every PDF is saved. This also handles month-by-month sites like Canadian Tire. Keep the tab open; the icon badge shows progress.
 3. With **Auto-save** on, every statement or export you open yourself is saved as well.
 4. Use **Preview what it will download** to check what it found first.
 
