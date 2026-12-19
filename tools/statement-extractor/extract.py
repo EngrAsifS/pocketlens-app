@@ -1,17 +1,19 @@
-"""PocketLens statement extractor: runs entirely on your PC.
+"""PocketLens statement extractor: runs entirely on your PC with a local model (LM Studio or Ollama).
 
-Reads bank / credit card / investment statement PDFs, strips personal details, asks a local
-LLM (Ollama or LM Studio) to read the transactions and balances, checks every statement adds
-up, and writes CSVs that PocketLens and PocketLens Ask import.
+Point it at your statements folder. For every PDF and CSV, however it is named or filed, the
+local model works out the bank, the account(s) and the layout; the program then reads the
+transactions and balances, checks each statement adds up, groups everything into accounts and
+writes CSVs that PocketLens and PocketLens Ask import.
 
-    python extract.py "C:\\Users\\you\\Downloads\\PocketLens" --model qwen3.5:9b
+    python extract.py "C:\\Users\\you\\Documents\\Statements"
 
-Nothing is sent anywhere except the local model server you point it at (localhost by default).
+Nothing is sent anywhere except the local model server (localhost).
 """
 import argparse
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
 import re
 import sys
@@ -21,119 +23,162 @@ from pathlib import Path
 
 from redact import redact_text
 
-MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+VERSION = 2  # bump to invalidate cached results when the prompts change
 
-STATEMENT_SCHEMA = {
+TXN = {
     "type": "object",
     "properties": {
-        "institution": {"type": "string"},
-        "account_type": {"type": "string", "enum": ["credit_card", "chequing", "savings", "investment", "loan", "other"]},
+        "account": {"type": "string"},
+        "date": {"type": "string"},
+        "description": {"type": "string"},
+        "amount": {"type": "number"},
+    },
+    "required": ["account", "date", "description", "amount"],
+}
+ACCOUNT = {
+    "type": "object",
+    "properties": {
+        "account_type": {"type": "string", "enum": ["credit_card", "chequing", "savings", "investment", "loan", "line_of_credit", "other"]},
         "account_name": {"type": "string"},
-        "period_start": {"type": "string"},
-        "period_end": {"type": "string"},
+        "last4": {"type": "string"},
+        "currency": {"type": "string"},
         "opening_balance": {"type": ["number", "null"]},
         "closing_balance": {"type": ["number", "null"]},
-        "transactions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "date": {"type": "string"},
-                    "description": {"type": "string"},
-                    "amount": {"type": "number"},
-                },
-                "required": ["date", "description", "amount"],
-            },
-        },
     },
-    "required": ["account_type", "period_end", "transactions"],
+    "required": ["account_type", "account_name", "last4", "currency", "opening_balance", "closing_balance"],
 }
-
-PAGE_SCHEMA = {
+PDF_FIRST = {
     "type": "object",
-    "properties": {"transactions": STATEMENT_SCHEMA["properties"]["transactions"]},
-    "required": ["transactions"],
+    "properties": {
+        "is_statement": {"type": "boolean"},
+        "institution": {"type": "string"},
+        "period_start": {"type": "string"},
+        "period_end": {"type": "string"},
+        "accounts": {"type": "array", "items": ACCOUNT},
+        "transactions": {"type": "array", "items": TXN},
+    },
+    "required": ["is_statement", "institution", "period_start", "period_end", "accounts", "transactions"],
+}
+PDF_PAGE = {"type": "object", "properties": {"transactions": {"type": "array", "items": TXN}}, "required": ["transactions"]}
+CSV_MAP = {
+    "type": "object",
+    "properties": {
+        "is_transactions": {"type": "boolean"},
+        "institution": {"type": "string"},
+        "account_type": ACCOUNT["properties"]["account_type"],
+        "account_name": {"type": "string"},
+        "last4": {"type": "string"},
+        "header_row": {"type": "integer"},
+        "date_col": {"type": "integer"},
+        "description_cols": {"type": "array", "items": {"type": "integer"}},
+        "amount_col": {"type": "integer"},
+        "debit_col": {"type": "integer"},
+        "credit_col": {"type": "integer"},
+        "balance_col": {"type": "integer"},
+        "account_col": {"type": "integer"},
+        "money_out_is_negative": {"type": "boolean"},
+        "day_first": {"type": "boolean"},
+    },
+    "required": ["is_transactions", "institution", "account_type", "account_name", "last4", "header_row", "date_col",
+                 "description_cols", "amount_col", "debit_col", "credit_col", "balance_col", "account_col",
+                 "money_out_is_negative", "day_first"],
 }
 
 RULES = """Rules:
 - Dates as YYYY-MM-DD. Statements often print only month and day: take the year from the statement period (a December transaction on a January statement is from the previous year).
-- amount: from the account holder's point of view. Money out (purchase, fee, interest charged, withdrawal, payment sent) is NEGATIVE. Money in (deposit, refund, payment received on a credit card, salary) is POSITIVE.
+- amount from the account holder's point of view: money out (purchase, fee, interest charged, withdrawal, transfer out, payment sent) is NEGATIVE; money in (deposit, refund, credit card payment received, salary, interest earned) is POSITIVE.
 - For credit cards use the transaction date (first date column), not the posting date.
-- description: the merchant or payee text exactly as printed, without the dates and amount.
-- Do not include subtotals, totals, "previous balance", "new balance", minimum payment, interest rate tables, rewards summaries or headings as transactions.
-- [NUM], [CARD], [ADDRESS], [REDACTED] are removed private details: keep them as they appear.
-- If there are no transactions, return an empty list."""
+- description: merchant or payee text as printed, without the dates and amount.
+- Never include subtotals, totals, previous/new/opening/closing balance lines, minimum payment, interest rate tables, rewards summaries or headings.
+- [ACCT ...1234] is an account or card number ending in 1234; [NUM], [ADDRESS], [PHONE], [EMAIL] are removed private details.
+- account (on each transaction): the last4 of the account it belongs to when the statement covers more than one account, otherwise ""."""
 
 
-def first_page_prompt(text):
-    return f"""Read this bank statement page and return JSON.
-- institution: bank name. account_type: credit_card, chequing, savings, investment, loan or other.
-- account_name: the product name (e.g. "Triangle Mastercard", "Scene+ Visa", "Basic Bank Account").
-- period_start / period_end: statement period as YYYY-MM-DD (period_end = statement date if only one date is shown).
-- opening_balance / closing_balance: previous and new balance as positive numbers as printed (amount owed for credit cards, account value for investments). null if not shown.
+def pdf_first_prompt(text, hint):
+    return f"""Read the first page of this document and return JSON.
+- is_statement: true for a bank, credit card, line of credit, loan or investment account statement with balances or transactions; false for anything else (letters, tax slips, terms, the back of a statement).
+- institution: bank or company name.
+- period_start / period_end: statement period as YYYY-MM-DD (period_end = statement date if only one date is shown; period_start "" if not shown).
+- accounts: every account this statement covers (some banks put chequing and savings in one statement). For each: account_type; account_name = product name as printed (e.g. "Triangle Mastercard", "Momentum PLUS Savings", "TFSA"); last4 = last 4 digits of its account or card number from [ACCT ...1234], or ""; currency (CAD unless shown); opening_balance and closing_balance as positive numbers as printed (amount owed for credit cards and loans, market value for investments), null if not shown.
 - transactions: every transaction on this page.
 {RULES}
 
-STATEMENT PAGE:
+The file is stored at: {hint}
+(The folder and file name are only hints and may be wrong.)
+
+PAGE 1:
 {text}"""
 
 
-def page_prompt(text, header):
-    return f"""This is a later page of a {header['account_type']} statement from {header.get('institution') or 'a bank'} for the period {header.get('period_start') or '?'} to {header['period_end']}.
+def pdf_page_prompt(text, header, n):
+    accts = "; ".join(f"{a.get('account_name')} ({a.get('account_type')}, last4 {a.get('last4') or 'none'})" for a in header["accounts"]) or "one account"
+    return f"""This is page {n} of a statement from {header.get('institution') or 'a bank'} for {header.get('period_start') or '?'} to {header.get('period_end')}. Accounts: {accts}.
 Return JSON with every transaction on this page.
 {RULES}
 
-STATEMENT PAGE:
+PAGE {n}:
 {text}"""
+
+
+def csv_prompt(rows, hint):
+    shown = "\n".join(f"line {i}: " + " | ".join(f"[{j}] {c}" for j, c in enumerate(r)) for i, r in enumerate(rows))
+    return f"""These are the first lines of a CSV file exported from a bank or investment account. Columns are numbered [0], [1], ...
+Return JSON describing it:
+- is_transactions: true if it lists account transactions or activity; false otherwise (holdings snapshot, tax report, contacts...).
+- institution, account_type, account_name, last4 (last 4 digits of the account or card number if shown anywhere, else "").
+- header_row: the line number holding column names, or -1 if there is no header line.
+- date_col: transaction date column. description_cols: column(s) that together describe the transaction (payee, description, memo, type).
+- amount_col: the single signed amount column, or -1. debit_col / credit_col: separate money-out / money-in columns, or -1.
+- balance_col: running balance column, or -1. account_col: a column naming the account when the file mixes several accounts, or -1.
+- money_out_is_negative: in amount_col, is money out (purchases, withdrawals) negative? (Many credit card files show purchases as positive: then false.)
+- day_first: true if dates are written day before month (e.g. 31/01/2024), else false.
+
+The file is stored at: {hint}
+(The folder and file name are only hints and may be wrong.)
+
+{shown}"""
 
 
 # ---------------------------------------------------------------- local model client
 
 class LocalModel:
     def __init__(self, url, model, api):
-        self.url = url.rstrip("/")
-        self.model = model
-        self.api = api
+        self.url, self.model, self.api = url.rstrip("/"), model, api
 
     @staticmethod
     def detect(url, api):
-        candidates = [url] if url else ["http://localhost:11434", "http://localhost:1234"]
+        candidates = [url] if url else ["http://localhost:1234", "http://localhost:11434"]
         for u in candidates:
-            for path in ("/api/tags", "/v1/models"):
+            for path, kind in (("/v1/models", "openai"), ("/api/tags", "ollama")):
                 try:
                     with urllib.request.urlopen(u.rstrip("/") + path, timeout=3) as r:
                         data = json.load(r)
-                    kind = api or ("ollama" if path == "/api/tags" else "openai")
-                    names = [m.get("name") or m.get("id") for m in data.get("models", data.get("data", []))]
-                    return u, kind, names
+                    names = [m.get("id") or m.get("name") for m in data.get("data", data.get("models", []))]
+                    return u, api or kind, [n for n in names if n and "embed" not in n.lower()]
                 except Exception:
                     continue
         return None, None, []
 
     def ask(self, prompt, schema):
         system = "You extract data from bank statements into JSON. Reply with JSON only."
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         if self.api == "ollama":
-            body = {
-                "model": self.model, "stream": False, "think": False, "format": schema,
-                "options": {"temperature": 0, "num_ctx": 16384},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            }
-            data = self._post("/api/chat", body)
-            content = data["message"]["content"]
+            body = {"model": self.model, "stream": False, "think": False, "format": schema,
+                    "options": {"temperature": 0, "num_ctx": 16384}, "messages": msgs}
+            content = self._post("/api/chat", body)["message"]["content"]
         else:
-            body = {
-                "model": self.model, "temperature": 0,
-                "response_format": {"type": "json_schema", "json_schema": {"name": "statement", "schema": schema}},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            }
-            data = self._post("/v1/chat/completions", body)
-            content = data["choices"][0]["message"]["content"]
+            body = {"model": self.model, "temperature": 0, "max_tokens": 8000, "messages": msgs,
+                    "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
+            content = self._post("/v1/chat/completions", body)["choices"][0]["message"]["content"]
         return parse_json(content)
 
     def _post(self, path, body):
         req = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=900) as r:
-            return json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=1800) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"model server said {e.code}: {e.read().decode(errors='replace')[:300]}") from None
 
 
 def parse_json(content):
@@ -144,13 +189,7 @@ def parse_json(content):
     return json.loads(m.group(0))
 
 
-# ---------------------------------------------------------------- PDF text
-
-def pdf_pages(path):
-    import pdfplumber
-    with pdfplumber.open(path) as pdf:
-        return [(p.extract_text(layout=True) or "") for p in pdf.pages]
-
+# ---------------------------------------------------------------- helpers
 
 def squeeze(text):
     """pdfplumber's layout mode pads with long runs of spaces; keep column gaps short."""
@@ -163,35 +202,20 @@ def squeeze(text):
     return "\n".join(out).strip()
 
 
-LAST4 = re.compile(r"(?:ending in|ending|last 4 digits|card number|account number|acct|no\.)\D{0,20}?(?:[Xx*•\d]{2,}[ -]?){0,4}(\d{4})\b", re.I)
-
-
-def last4_of(raw):
-    m = LAST4.search(raw)
-    return m.group(1) if m else ""
-
-
-def bank_of(path, text):
-    p, t = str(path).lower(), text[:4000].lower()
-    if "scotia" in p or "scotiabank" in t or "bank of nova scotia" in t:
-        return "Scotia"
-    if "pc-financial" in p or "pc financial" in t or "president's choice" in t:
-        return "PC Financial"
-    if "canadian-tire" in p or "canadian tire" in t or "triangle" in t or "ctfs" in t:
-        return "Canadian Tire"
-    if "wealthsimple" in p or "wealthsimple" in t:
-        return "Wealthsimple"
-    return ""
-
-
-# ---------------------------------------------------------------- checks
-
-def to_date(s):
-    s = (s or "").strip()
-    try:
-        return dt.date.fromisoformat(s[:10])
-    except ValueError:
+def to_date(s, day_first=False):
+    s = (s or "").strip().strip('"')
+    if not s:
         return None
+    s = re.sub(r"[T\s]+\d{1,2}:\d{2}(:\d{2})?.*$", "", s)  # drop times
+    fmts = ["%Y-%m-%d", "%Y/%m/%d", "%Y%m%d", "%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d-%b-%Y", "%b %d %Y", "%d %B %Y"]
+    pairs = (["%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y"] if day_first
+             else ["%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y", "%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y"])
+    for f in fmts + pairs:
+        try:
+            return dt.datetime.strptime(s[:30], f).date()
+        except ValueError:
+            continue
+    return None
 
 
 def fix_year(d, period_end):
@@ -204,154 +228,315 @@ def fix_year(d, period_end):
     return d
 
 
+def money(s):
+    if s is None:
+        return None
+    if isinstance(s, (int, float)):
+        return float(s)
+    t = str(s).strip().replace("$", "").replace(",", "").replace("\u00a0", "").replace(" ", "")
+    neg = (t.startswith("(") and t.endswith(")")) or t.endswith("-") or t.upper().endswith("DR")
+    t = re.sub(r"[()A-Za-z]", "", t).rstrip("-")
+    if t in ("", "-", "."):
+        return None
+    try:
+        v = float(t)
+    except ValueError:
+        return None
+    return -abs(v) if neg else v
+
+
+def clean_desc(s):
+    """Account and card numbers inside descriptions (transfers) are masked in the output too."""
+    return " ".join(redact_text(" ".join(str(s or "").split()))[0].split())
+
+
+def read_csv_rows(path):
+    raw = path.read_bytes()
+    text = None
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    try:
+        dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    return [r for r in csv.reader(io.StringIO(text), dialect) if any(c.strip() for c in r)]
+
+
+# ---------------------------------------------------------------- readers
+
+def read_pdf(path, rel, model):
+    import pdfplumber
+    with pdfplumber.open(path) as pdf:
+        pages = [squeeze(redact_text(p.extract_text(layout=True) or "")[0]) for p in pdf.pages]
+    pages = [p for p in pages if p.strip()]
+    if not pages:
+        raise ValueError("no text in PDF (scanned image?)")
+    head = model.ask(pdf_first_prompt(pages[0], rel), PDF_FIRST)
+    if not head.get("is_statement", True):
+        return {"skip": "not a statement"}
+    head["accounts"] = head.get("accounts") or [{"account_type": "other", "account_name": "", "last4": ""}]
+    txns = list(head.get("transactions") or [])
+    for n, p in enumerate(pages[1:], 2):
+        txns += model.ask(pdf_page_prompt(p, head, n), PDF_PAGE).get("transactions") or []
+    pend = to_date(head.get("period_end"))
+    accounts = [{**a, "institution": head.get("institution", ""), "period_start": head.get("period_start", ""),
+                 "period_end": head.get("period_end", ""), "transactions": [], "balances": []} for a in head["accounts"]]
+    for t in txns:
+        target = accounts[0]
+        if len(accounts) > 1:
+            target = next((a for a in accounts if a.get("last4") and a["last4"] in str(t.get("account", ""))), accounts[0])
+        d = fix_year(to_date(t.get("date")), pend)
+        amt = money(t.get("amount"))
+        if d and amt is not None:
+            target["transactions"].append((d.isoformat(), clean_desc(t.get("description")), round(amt, 2)))
+    return {"accounts": accounts}
+
+
+def read_csv_file(path, rel, model):
+    rows = read_csv_rows(path)
+    if not rows:
+        raise ValueError("empty CSV")
+    # Same masking as PDFs: account/card numbers keep only their last 4 digits.
+    sample = [[redact_text(c.strip()[:60])[0] for c in r] for r in rows[:12]]
+    m = model.ask(csv_prompt(sample, rel), CSV_MAP)
+    if not m.get("is_transactions", True):
+        return {"skip": "not a transactions file"}
+    hdr = m.get("header_row", 0)
+    body = rows[hdr + 1:] if isinstance(hdr, int) and hdr >= 0 else rows
+
+    def col(r, i):
+        return r[i] if isinstance(i, int) and 0 <= i < len(r) else ""
+
+    base = {"institution": m.get("institution", ""), "account_type": m.get("account_type", "other"),
+            "account_name": m.get("account_name", ""), "last4": m.get("last4", ""), "currency": "",
+            "opening_balance": None, "closing_balance": None, "period_start": "", "period_end": ""}
+    accounts = {}
+    for r in body:
+        d = to_date(col(r, m.get("date_col")), m.get("day_first", False))
+        if not d:
+            continue
+        if isinstance(m.get("amount_col"), int) and m["amount_col"] >= 0:
+            amt = money(col(r, m["amount_col"]))
+            if amt is not None and not m.get("money_out_is_negative", True):
+                amt = -amt
+        else:
+            out_, in_ = money(col(r, m.get("debit_col"))), money(col(r, m.get("credit_col")))
+            amt = ((abs(in_) if in_ else 0) - (abs(out_) if out_ else 0)) if (out_ or in_) else None
+        if amt is None:
+            continue
+        desc = " ".join(col(r, i).strip() for i in m.get("description_cols") or [] if col(r, i).strip())
+        key = col(r, m.get("account_col")).strip()
+        a = accounts.setdefault(key, {**base, "account_name": key or base["account_name"], "transactions": [], "balances": []})
+        a["transactions"].append((d.isoformat(), clean_desc(desc), round(amt, 2)))
+        bal = money(col(r, m.get("balance_col")))
+        if bal is not None:
+            a["balances"].append((d.isoformat(), bal))
+    if not accounts:
+        raise ValueError("no rows with a date and amount (the column guess may be wrong)")
+    for a in accounts.values():
+        ds = sorted(t[0] for t in a["transactions"])
+        a["period_start"], a["period_end"] = ds[0], ds[-1]
+    return {"accounts": list(accounts.values())}
+
+
+# ---------------------------------------------------------------- accounts
+
+BANKS = (("scotia", "Scotia"), ("tangerine", "Tangerine"), ("pc fin", "PC Financial"), ("pc-fin", "PC Financial"),
+         ("president", "PC Financial"), ("simplii", "Simplii"), ("canadian tire", "Canadian Tire"), ("canadian-tire", "Canadian Tire"),
+         ("triangle", "Canadian Tire"), ("ctfs", "Canadian Tire"), ("wealthsimple", "Wealthsimple"), ("questrade", "Questrade"),
+         ("royal bank", "RBC"), ("rbc", "RBC"), ("toronto-dominion", "TD"), ("td bank", "TD"), ("td canada", "TD"), ("bmo", "BMO"),
+         ("bank of montreal", "BMO"), ("cibc", "CIBC"), ("american express", "Amex"), ("amex", "Amex"), ("eq bank", "EQ Bank"),
+         ("koho", "KOHO"), ("neo financial", "Neo"))
+
+
+def bank_name(inst, rel):
+    """The model's institution name first, then the folder/file name."""
+    for text in (inst or "", rel):
+        t = text.lower()
+        for key, name in BANKS:
+            if key in t:
+                return name
+    return (inst or "").strip() or "Unknown bank"
+
+
+def last4(a):
+    return re.sub(r"\D", "", str(a.get("last4") or ""))[-4:]
+
+
+def account_key(bank, a, rel):
+    ident = last4(a) or re.sub(r"[^a-z0-9]+", "-", (a.get("account_name") or "").lower()).strip("-") or str(Path(rel).parent).lower()
+    return f"{bank}|{a.get('account_type') or 'other'}|{ident}"
+
+
+def default_name(bank, a):
+    name = (a.get("account_name") or "").strip() or (a.get("account_type") or "account").replace("_", " ").title()
+    label = name if bank.lower() in name.lower() else f"{bank} {name}"
+    return f"{label} {last4(a)}".strip() if last4(a) else label
+
+
+def load_map(path):
+    if not path.exists():
+        return {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return {r["Key"]: r for r in csv.DictReader(f)}
+
+
 def reconcile(account_type, opening, closing, total):
-    """True when the statement adds up. Credit cards/loans: owed goes up when money goes out."""
+    """True when the statement adds up. Credit cards, loans, lines of credit: owed goes up when money goes out."""
     if opening is None or closing is None:
         return None
-    owed = account_type in ("credit_card", "loan")
+    owed = account_type in ("credit_card", "loan", "line_of_credit")
     expected = opening - total if owed else opening + total
     return abs(expected - closing) < 0.015
 
 
 # ---------------------------------------------------------------- main
 
-def process(pdf, model, words, cache_dir):
-    raw_pages = pdf_pages(pdf)
-    raw = "\n".join(raw_pages)
-    key = hashlib.sha256(pdf.read_bytes()).hexdigest()[:20]
-    cached = cache_dir / f"{key}.json"
-    if cached.exists():
-        return json.loads(cached.read_text(encoding="utf-8"))
-
-    pages = [squeeze(redact_text(p, words)[0]) for p in raw_pages]
-    pages = [p for p in pages if p.strip()]
-    if not pages:
-        raise ValueError("no text in PDF (scanned image?)")
-    header = model.ask(first_page_prompt(pages[0]), STATEMENT_SCHEMA)
-    txns = list(header.get("transactions") or [])
-    for p in pages[1:]:
-        txns += model.ask(page_prompt(p, header), PAGE_SCHEMA).get("transactions") or []
-
-    result = {
-        "file": pdf.name,
-        "bank": bank_of(pdf, raw) or header.get("institution") or "",
-        "last4": last4_of(raw),
-        "account_type": header.get("account_type") or "other",
-        "account_name": header.get("account_name") or "",
-        "period_start": header.get("period_start") or "",
-        "period_end": header.get("period_end") or "",
-        "opening_balance": header.get("opening_balance"),
-        "closing_balance": header.get("closing_balance"),
-        "transactions": txns,
-    }
-    cached.write_text(json.dumps(result, indent=1), encoding="utf-8")
-    return result
-
-
-def account_label(r):
-    name = r["account_name"] or r["account_type"].replace("_", " ").title()
-    bank = r["bank"]
-    label = name if bank and bank.lower() in name.lower() else f"{bank} {name}".strip()
-    return f"{label} {r['last4']}".strip() if r["last4"] else label
-
-
 def main():
-    ap = argparse.ArgumentParser(description="Turn statement PDFs into PocketLens CSVs with a local model.")
-    ap.add_argument("folder", help="folder with statement PDFs (searched recursively)")
-    ap.add_argument("--out", help="output folder (default: <folder>/extracted)")
-    ap.add_argument("--model", default="", help="model name, e.g. qwen3.5:9b (default: first one the server lists)")
-    ap.add_argument("--url", default="", help="model server, default: Ollama on :11434, else LM Studio on :1234")
+    ap = argparse.ArgumentParser(description="Turn a folder of statements into PocketLens CSVs with a local model.")
+    ap.add_argument("folder", help="statements folder (searched recursively)")
+    ap.add_argument("--out", help="output folder (default: <folder>/_pocketlens)")
+    ap.add_argument("--model", default="", help="model name (default: the first one the server lists)")
+    ap.add_argument("--url", default="", help="model server (default: LM Studio :1234, else Ollama :11434)")
     ap.add_argument("--api", choices=["ollama", "openai"], help="force the API style")
-    ap.add_argument("--words", default="", help="text file with words to remove (your name, street, city), one per line")
     args = ap.parse_args()
 
-    folder = Path(args.folder).expanduser()
-    out = Path(args.out).expanduser() if args.out else folder / "extracted"
+    folder = Path(args.folder.strip().strip('"')).expanduser().resolve()
+    if not folder.is_dir():
+        sys.exit(f"Not a folder: {folder}")
+    out = Path(args.out).expanduser().resolve() if args.out else folder / "_pocketlens"
     (out / "accounts").mkdir(parents=True, exist_ok=True)
-    cache_dir = out / ".cache"
-    cache_dir.mkdir(exist_ok=True)
-    words = []
-    if args.words:
-        words = [w for w in Path(args.words).read_text(encoding="utf-8").splitlines() if w.strip()]
+    for old in (out / "accounts").glob("*.csv"):  # rebuilt every run
+        old.unlink()
+    cache = out / ".cache"
+    cache.mkdir(exist_ok=True)
 
     url, api, names = LocalModel.detect(args.url, args.api)
     if not url:
-        sys.exit("No local model server found. Start Ollama or LM Studio (with its server on), or pass --url.")
+        sys.exit("No local model server found. In LM Studio: load a model, open the Developer tab and start the server. Or pass --url.")
     model_name = args.model or (names[0] if names else "")
     if not model_name:
-        sys.exit("The model server lists no models. Pass --model.")
-    print(f"Using {model_name} at {url} ({api})")
+        sys.exit("The model server lists no models. Load one in LM Studio or pass --model.")
+    print(f"Using {model_name} at {url}")
     model = LocalModel(url, model_name, api)
 
-    pdfs = sorted(p for p in folder.rglob("*.pdf") if out not in p.parents)
-    print(f"{len(pdfs)} PDF(s) found")
-    results, failed = [], []
-    for i, pdf in enumerate(pdfs, 1):
-        print(f"[{i}/{len(pdfs)}] {pdf.name}", flush=True)
+    files = sorted(p for p in folder.rglob("*") if p.is_file() and out not in p.parents)
+    wanted = [p for p in files if p.suffix.lower() in (".pdf", ".csv")]
+    review = [f"{p.relative_to(folder)}: skipped, only PDF and CSV are read" for p in files
+              if p.suffix.lower() in (".xlsx", ".xls", ".ofx", ".qfx", ".qbo")]
+    print(f"{len(wanted)} PDF/CSV file(s) found")
+
+    results = []
+    for i, p in enumerate(wanted, 1):
+        rel = str(p.relative_to(folder))
+        cached = cache / f"{hashlib.sha256(p.read_bytes()).hexdigest()[:24]}-v{VERSION}.json"
+        print(f"[{i}/{len(wanted)}] {rel}", flush=True)
         try:
-            results.append(process(pdf, model, words, cache_dir))
-        except Exception as e:  # keep going; list it in the review file
-            failed.append((pdf.name, str(e)))
+            if cached.exists():
+                res = json.loads(cached.read_text(encoding="utf-8"))
+            else:
+                res = (read_pdf if p.suffix.lower() == ".pdf" else read_csv_file)(p, rel, model)
+                cached.write_text(json.dumps(res), encoding="utf-8")
+        except Exception as e:  # keep going; it is listed in review.txt
+            review.append(f"{rel}: could not read ({e})")
             print(f"   skipped: {e}")
+            continue
+        if res.get("skip"):
+            review.append(f"{rel}: skipped, {res['skip']}")
+            continue
+        results += [(rel, a) for a in res["accounts"]]
 
-    by_account, balances, review = {}, [], []
-    for r in results:
-        acct = account_label(r)
-        pend = to_date(r["period_end"])
-        total = 0.0
-        rows = by_account.setdefault(acct, {})
-        here = {}
-        for t in r["transactions"]:
-            d = fix_year(to_date(t.get("date")), pend)
-            try:
-                amt = round(float(t.get("amount")), 2)
-            except (TypeError, ValueError):
-                continue
-            if not d:
-                review.append(f"{r['file']}: unreadable date {t.get('date')!r} for {t.get('description')!r}")
-                continue
-            total += amt
-            desc = " ".join(str(t.get("description") or "").split())
-            here.setdefault((d.isoformat(), desc.lower(), amt), []).append((d.isoformat(), desc, f"{amt:.2f}", r["file"]))
-        # Two identical purchases on one statement are both kept; the same transaction on two
-        # overlapping statements is kept once (the larger count wins).
-        for k, items in here.items():
-            if len(items) > len(rows.get(k, [])):
-                rows[k] = items
-        ok = reconcile(r["account_type"], r["opening_balance"], r["closing_balance"], total)
-        balances.append([acct, r["account_type"], r["period_start"], r["period_end"], r["opening_balance"], r["closing_balance"], f"{total:.2f}", {True: "yes", False: "NO", None: "n/a"}[ok], r["file"]])
-        if ok is False:
-            review.append(f"{r['file']}: does not add up (opening {r['opening_balance']}, closing {r['closing_balance']}, transactions {total:.2f}). Check this statement.")
+    # Group into accounts. account-map.csv lets you rename, merge (give two rows the same
+    # name) or drop (Include = no) accounts; your edits are kept on the next run.
+    map_path = out / "account-map.csv"
+    amap = load_map(map_path)
+    # A file without an account number (many CSV exports) joins the one account of the same
+    # bank and type that has one, e.g. a Scotia chequing CSV + Scotia chequing statements.
+    numbered = {}
+    for rel, a in results:
+        if last4(a):
+            numbered.setdefault((bank_name(a.get("institution", ""), rel), a.get("account_type")), set()).add(last4(a))
+    accounts = {}
+    for rel, a in results:
+        bank = bank_name(a.get("institution", ""), rel)
+        sole = numbered.get((bank, a.get("account_type")), set())
+        if not last4(a) and len(sole) == 1:
+            a = {**a, "last4": next(iter(sole))}
+        k = account_key(bank, a, rel)
+        entry = amap.get(k)
+        if entry is None:
+            entry = amap[k] = {"Key": k, "Bank": bank, "Type": a.get("account_type", ""),
+                               "Name in PocketLens": default_name(bank, a), "Include": "yes", "Example file": rel}
+        if str(entry.get("Include", "yes")).strip().lower() in ("no", "n", "false", "0"):
+            continue
+        accounts.setdefault(entry["Name in PocketLens"].strip() or default_name(bank, a), []).append((rel, a))
+    with open(map_path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["Key", "Bank", "Type", "Name in PocketLens", "Include", "Example file"])
+        w.writeheader()
+        for k in sorted(amap):
+            w.writerow({c: amap[k].get(c, "") for c in w.fieldnames})
 
-    # One CSV per account for PocketLens: Import CSV (amount column: negative = money out).
-    for acct, rows in by_account.items():
-        safe = re.sub(r"[^\w\- ]+", "", acct).strip().replace(" ", "-") or "account"
+    balances, all_rows = [], []
+    for name, items in sorted(accounts.items()):
+        merged = []  # (date, desc, amount, file)
+        by_amount = {}  # amount -> indexes into merged
+        # Statements before CSVs, so the statement's wording wins when both cover a period.
+        for rel, a in sorted(items, key=lambda x: (not x[0].lower().endswith(".pdf"), x[0])):
+            total = sum(t[2] for t in a["transactions"])
+            # The same transaction in two files (a statement and a CSV export, or overlapping
+            # statements) is kept once: same amount, dates within 3 days (CSV exports often use
+            # the posting date). Identical purchases inside one file are all kept.
+            used = set()
+            for d, desc, amt in a["transactions"]:
+                day = dt.date.fromisoformat(d)
+                dup = next((i for i in by_amount.get(amt, []) if i not in used and merged[i][3] != rel
+                            and abs((dt.date.fromisoformat(merged[i][0]) - day).days) <= 3), None)
+                if dup is None:
+                    by_amount.setdefault(amt, []).append(len(merged))
+                    merged.append((d, desc, amt, rel))
+                else:
+                    used.add(dup)
+            ok = reconcile(a.get("account_type"), a.get("opening_balance"), a.get("closing_balance"), total)
+            if a.get("opening_balance") is not None or a.get("closing_balance") is not None:
+                balances.append([name, a.get("period_start", ""), a.get("period_end", ""), a.get("opening_balance"),
+                                 a.get("closing_balance"), f"{total:.2f}", {True: "yes", False: "NO", None: "n/a"}[ok], rel])
+            if ok is False:
+                review.append(f"{rel}: {name} does not add up (opening {a.get('opening_balance')}, closing "
+                              f"{a.get('closing_balance')}, transactions {total:.2f}). Check this statement.")
+            month_end = {}
+            for d, bal in a.get("balances") or []:
+                month_end[d[:7]] = max(month_end.get(d[:7], (d, bal)), (d, bal), key=lambda x: x[0])
+            for d, bal in sorted(month_end.values()):
+                balances.append([name, "", d, None, bal, "", "from the file's balance column", rel])
+        rows = sorted((d, desc, amt) for d, desc, amt, _ in merged)
+        safe = re.sub(r"[^\w\- ]+", "", name).strip().replace(" ", "-") or "account"
         with open(out / "accounts" / f"{safe}.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["Date", "Description", "Amount", "Source"])
-            for row in sorted(x for items in rows.values() for x in items):
-                w.writerow(row)
+            w.writerow(["Date", "Description", "Amount"])
+            for d, desc, amt in rows:
+                w.writerow([d, desc, f"{amt:.2f}"])
+        all_rows += [(d, desc, amt, name) for d, desc, amt in rows]
+        print(f"  {name}: {len(rows)} transactions" + (f", {rows[0][0]} to {rows[-1][0]}" if rows else ""))
 
-    # Everything in the PocketLens export format, for PocketLens Ask.
     with open(out / "all-transactions.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["Date", "Merchant", "Category", "Amount", "Account", "Notes"])
-        for acct, rows in by_account.items():
-            for d, desc, amt, src in sorted(x for items in rows.values() for x in items):
-                w.writerow([d, desc, "", amt, acct, ""])
-
+        for d, desc, amt, name in sorted(all_rows):
+            w.writerow([d, desc, "", f"{amt:.2f}", name, ""])
     with open(out / "balances.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["Account", "Type", "Period start", "Period end", "Opening balance", "Closing balance", "Transactions total", "Adds up", "File"])
-        for b in sorted(balances, key=lambda b: (b[0], b[3])):
+        w.writerow(["Account", "Period start", "Period end", "Opening balance", "Closing balance", "Transactions total", "Adds up", "File"])
+        for b in sorted(balances, key=lambda b: (b[0], b[2])):
             w.writerow(b)
+    (out / "review.txt").write_text("\n".join(review) or "Nothing to review.", encoding="utf-8")
 
-    review += [f"{name}: could not read ({err})" for name, err in failed]
-    (out / "review.txt").write_text("\n".join(review) or "Every statement adds up.", encoding="utf-8")
-
-    good = sum(1 for b in balances if b[7] == "yes")
-    print(f"\nDone. {len(results)} statement(s) read, {good} add up, {len(review)} item(s) to review.")
+    print(f"\nDone: {len(accounts)} account(s), {len(all_rows)} transactions, {len(review)} item(s) in review.txt")
     print(f"Output: {out}")
+    print("To rename, merge or drop accounts: edit account-map.csv (Name in PocketLens / Include) and run again. Reruns are quick.")
 
 
 if __name__ == "__main__":

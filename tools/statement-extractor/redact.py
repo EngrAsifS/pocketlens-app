@@ -1,5 +1,7 @@
 """Removes personal details from statement text, keeping dates, amounts, merchants and balances.
-Python port of tools/bank-grabber/redact-core.mjs (same rules)."""
+Python port of tools/bank-grabber/redact-core.mjs. One difference: card and account numbers keep
+their last 4 digits ([ACCT ...1234]) so the model can tell several accounts apart. Addresses are
+found by their shape (postal code, street, PO box), so old and new addresses are both removed."""
 import re
 
 POSTAL = re.compile(r"\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z][ -]?\d[ABCEGHJ-NPRSTV-Z]\d\b", re.I)
@@ -23,6 +25,12 @@ LONG = re.compile(r"(?<![\w.,])[\dXx*•][\dXx*•-]{3,}[\dXx*•](?!\w)")
 YEAR_MONTH = re.compile(r"^(19|20)\d{2}([-/.](0?[1-9]|1[0-2]))?$")
 
 
+def _tail(tok):
+    """[ACCT ...1234]: the last 4 digits of a card/account number, when it ends in 4 digits."""
+    m = re.search(r"(\d{4})\D*$", tok)
+    return f"[ACCT ...{m.group(1)}]" if m else "[CARD]"
+
+
 def _mask_long(line, counts):
     def sub(m):
         tok = m.group(0)
@@ -40,7 +48,7 @@ def _mask_long(line, counts):
         if tok.replace("-", "").isalpha():
             return tok
         counts["number"] += 1
-        return "[NUM]"
+        return _tail(tok) if digits >= 7 else "[NUM]"
     return LONG.sub(sub, line)
 
 
@@ -83,13 +91,13 @@ def redact_text(text, words=()):
             s = r.sub(count("word", "[REDACTED]"), s)
         s = SIN.sub(count("sin", "[NUM]"), s)
         s = PHONE.sub(count("phone", "[PHONE]"), s)
-        s = GROUPED.sub(count("card", "[CARD]"), s)
+        s = GROUPED.sub(lambda m: (counts.__setitem__("card", counts["card"] + 1), _tail(m.group(0)))[1], s)
 
         def card(m):
             t = m.group(0)
             if re.search(r"[Xx*•]", t) or sum(c.isdigit() for c in t) >= 12:
                 counts["card"] += 1
-                return "[CARD]"
+                return _tail(t)
             return t
         s = MASKED_CARD.sub(card, s)
         s = _mask_long(s, counts)

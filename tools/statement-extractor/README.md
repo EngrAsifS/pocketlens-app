@@ -1,43 +1,47 @@
-# PocketLens statement extractor (Windows, runs on your PC)
+# PocketLens statement extractor (Windows, local AI)
 
-Turns years of statement PDFs from any bank into CSVs that PocketLens can import. It reads the PDFs, removes your personal details, and has a **local** model read the transactions and balances. It then checks that every statement adds up. Nothing goes to the internet: the only connection is to your own model server on `localhost`.
+Point it at your statements folder, however it's organized. Files can be badly named, CSV or PDF, from many banks, with several accounts per bank. For each file, the **local** model in LM Studio works out:
 
-## You need
+- which bank, account type and account (by the last 4 digits) the file belongs to, and whether it's a statement at all
+- for PDFs: the statement period, the opening and closing balance of every account in it (combined chequing + savings statements are split), and every transaction
+- for CSVs: which column is the date, description, amount (or debit/credit), balance and account, and which way the signs go
 
-1. **Python 3.10+**: run `winget install Python.Python.3.12`, or install it from python.org.
-2. **A local model server** with its API turned on. Either one works:
-   - **LM Studio** (easiest on AMD Radeon, uses Vulkan): download a model, then Developer tab → Start server (port 1234).
-   - **Ollama** (port 11434): `ollama pull qwen3.5:9b`. On AMD, if `ollama ps` doesn't show 100% GPU, set the `OLLAMA_VULKAN=1` environment variable for the Ollama service and restart it.
-   The program finds either server by itself. Hermes Agent can keep using the same server.
-3. **A model.** `qwen3.5:9b` (about 7.6 GB) fits a 12 GB card fully. `gemma4:12b` is the other good fit. Larger models (`gemma4:26b`, `qwen3.6:27b`, about 19 GB) spill into system RAM and run much slower. Only try them if many statements come back "does not add up".
+The program then checks each statement adds up, removes duplicates where files overlap, groups everything into accounts and writes CSVs for PocketLens. Nothing leaves your PC: the only connection is to LM Studio on `localhost`.
+
+## Setup (once)
+
+1. **Python 3.10+**: `winget install Python.Python.3.12`.
+2. **LM Studio**: download `qwen3.5-9b` (or `gemma-4-12b`) and load it. In the load settings, set **Context Length to 16384**, because a statement page plus the instructions doesn't fit the small default. Then go to the **Developer** tab and switch the server on (port 1234). On AMD Radeon, LM Studio uses Vulkan out of the box.
+   Ollama works too. The program finds it on port 11434 if LM Studio isn't running.
 
 ## Run
 
-Double-click `run.bat`. The first time, it sets itself up and opens `words.txt`: put your name (each spelling), street, city and employer there, one per line. Then drag your statements folder (for example `Downloads\PocketLens`) into the window and press Enter.
-
-Or from a terminal:
+Double-click `run.bat` and drag your statements folder into the window. Or from a terminal:
 
 ```
-python extract.py "C:\Users\you\Downloads\PocketLens" --words words.txt --model qwen3.5:9b
+python extract.py "D:\Statements" --model qwen3.5-9b
 ```
 
-Each PDF takes a few seconds to a minute, depending on the model. Results are cached in `extracted\.cache`, so running it again only reads new statements.
+Each PDF page takes a few seconds to a minute. Results are cached per file in `_pocketlens\.cache`, so a rerun only reads new or changed files.
 
-## What you get (in `<folder>\extracted`)
+## Output (in `<your folder>\_pocketlens`)
 
-| File | Use |
+| File | What to do with it |
 |---|---|
-| `accounts\<Bank Account 1234>.csv` | One per account. In PocketLens go to Import CSV, pick the account, choose "Negative = money out", and import. Only history older than what the account already has is added. |
-| `all-transactions.csv` | Every account in the PocketLens export format (Date, Merchant, Category, Amount, Account, Notes), ready for PocketLens Ask |
-| `balances.csv` | Opening and closing balance for every statement, plus whether its transactions add up. This gives you month-end balances, investments included. |
-| `review.txt` | Statements that don't add up, or that couldn't be read. Open those PDFs and check them. |
+| `account-map.csv` | The accounts it found, one row per bank, type and last-4. **Edit it** to rename accounts ("Name in PocketLens"), merge two rows by giving them the same name, or drop one (`Include` = `no`). Then run again. It's instant, and your edits are kept. |
+| `accounts\<account>.csv` | One per account. In PocketLens go to Import CSV, pick or create the account, choose "Negative = money out", and import. Only history older than what the account already has is added. |
+| `all-transactions.csv` | All accounts in the PocketLens export format (Date, Merchant, Category, Amount, Account, Notes), for PocketLens Ask |
+| `balances.csv` | Opening and closing balance per statement, plus month-end balances from CSV balance columns. "Adds up" shows whether the transactions match the balances. |
+| `review.txt` | Files that were skipped (not statements, unreadable, scanned images) and statements that don't add up. Check those. |
 
 ## Privacy
 
-- The text sent to the model has addresses, card, account and transit numbers, SIN, phone numbers, emails and your `words.txt` entries removed. It uses the same rules as the browser extension's redaction page.
-- The last 4 digits of a card or account are kept, only in the account name, so accounts stay apart.
-- Scanned (image-only) PDFs have no text and are listed in `review.txt`.
+- The text given to the model has addresses removed by their shape (postal code, street, PO box, plus the name lines above them), so old and new addresses are both caught without a list. Account and card numbers are cut down to their last 4 digits. SIN, phone numbers and emails are removed too.
+- Names printed elsewhere, such as a cardholder column in a CSV, are seen only by your local model. Output descriptions have account and card numbers masked.
 
-## Checks
+## How the checks work
 
-"Adds up" means: opening balance plus the transactions equals the closing balance. For credit cards and loans the amount owed goes up when money goes out. Two identical purchases on one statement are both kept. A transaction that appears on two overlapping statements is kept once. Month/day dates get their year from the statement period, so December purchases on a January statement land in the right year.
+- "Adds up": opening balance + transactions = closing balance. For credit cards, loans and lines of credit, the amount owed goes up when money goes out.
+- Duplicates: the same amount within 3 days, in two different files of the same account (for example a statement and a CSV export), is kept once, and the statement's wording wins. Identical purchases inside one file are all kept.
+- Statements that print only month and day get the year from the statement period, so December purchases on a January statement land in the right year.
+- A file with no account number (many CSV exports) joins the one account of the same bank and type that has a number. If there are several, it gets its own row in `account-map.csv` for you to merge.
