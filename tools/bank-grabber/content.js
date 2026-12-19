@@ -9,7 +9,7 @@
   const YEAR = /\b(19|20)\d{2}\b/;
   const DATEISH = /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/;
   const ACTION = /statement|e-?statement|relev|pdf|download|télécharg|view|voir|afficher/i;
-  const AVOID = /sign ?out|log ?out|déconnex|help|aide|terms|privacy|faq|apply|contact|chat|settings|paramètres|go paperless|enrol|mail me|paper/i;
+  const AVOID = /sign ?out|log ?out|déconnex|help|aide|terms|privacy|faq|apply|contact|chat|settings|paramètres|go paperless|enrol|mail me|paper|adobe|reader|back of your statement|accessib|terms|conditions/i;
 
   let lastClickText = '';
   let lastClickAt = 0;
@@ -70,7 +70,7 @@
       const href = el.tagName === 'A' ? el.getAttribute('href') || '' : '';
       const ctx = contextText(el);
       if (AVOID.test(t) || AVOID.test(href)) continue;
-      const pdfLink = /\.pdf(\?|$)|statement/i.test(href) && !/^javascript:/i.test(href);
+      const pdfLink = /\.pdf(\?|$)/i.test(href) && !/^javascript:/i.test(href);
       const looksLikeStatement = (ACTION.test(t) || ACTION.test(href)) && (MONTH.test(ctx) || DATEISH.test(ctx) || YEAR.test(ctx));
       if (pdfLink || looksLikeStatement) out.push({ el, label: ctx.slice(0, 60), href: pdfLink ? new URL(href, location.href).href : '' });
     }
@@ -118,24 +118,40 @@
   // When the period picker chooses one statement at a time (for example Canadian Tire's
   // month-by-month list), the Download/View button has no date next to it. Press it once,
   // naming the file after the chosen period.
-  async function downloadCurrent(label) {
-    const btns = [...document.querySelectorAll('a,button,[role=button],[role=link]')].filter((b) => {
-      const t = textOf(b) || b.getAttribute('aria-label') || '';
-      return visible(b) && ACTION.test(t) && !AVOID.test(t) && t.length < 60;
+  function currentActionButton() {
+    const label = (b) => `${textOf(b)} ${b.getAttribute('aria-label') || ''} ${b.id || ''}`;
+    const btns = [...document.querySelectorAll('a,button,[role=button],[role=link],input[type=submit],input[type=button]')].filter((b) => {
+      const t = label(b);
+      return visible(b) && ACTION.test(t) && !AVOID.test(t) && textOf(b).length < 60;
     });
-    if (!btns.length) return 0;
-    const best = btns.find((b) => /download|télécharg|pdf/i.test(textOf(b) || b.getAttribute('aria-label') || '')) || btns[0];
+    const score = (b) => {
+      const t = label(b);
+      let n = 0;
+      if (b.tagName === 'BUTTON' || b.tagName === 'INPUT') n += 2;
+      if (/pdf/i.test(t)) n += 2;
+      if (/download|télécharg|view|voir/i.test(t)) n += 1;
+      if (b.closest('form') && b.closest('form').querySelector('select')) n += 2;
+      return n;
+    };
+    return btns.sort((a, b) => score(b) - score(a))[0] || null;
+  }
+  async function downloadCurrent(label) {
+    const best = currentActionButton();
+    if (!best) return 0;
     lastClickText = label; lastClickAt = Date.now();
     best.click();
-    await sleep(4000);
+    await sleep(4500);
     const close = [...document.querySelectorAll('[role=dialog] button,[aria-modal=true] button')].find((b) => /close|fermer|×|done/i.test(textOf(b) || b.getAttribute('aria-label') || ''));
     if (close) { close.click(); await sleep(500); }
     return 1;
   }
+  // After choosing a period: if the page has one View/Download button for the chosen
+  // period (picker pages), press it; otherwise download the date-labelled links shown.
   async function afterPick(label) {
-    await sleep(3500);
-    const n = await grabAll();
-    return n || downloadCurrent(label);
+    await sleep(3000);
+    const dated = candidates().filter((c) => !c.el.closest('form') || !c.el.closest('form').querySelector('select'));
+    if (dated.length > 1) return grabAll();
+    return downloadCurrent(label);
   }
   const isPeriod = (t) => YEAR.test(t) || MONTH.test(t) || DATEISH.test(t);
 
@@ -168,12 +184,30 @@
 
   async function walkPeriods() {
     let total = 0;
-    const selects = [...document.querySelectorAll('select')].filter((s) => visible(s) && [...s.options].filter((o) => isPeriod(o.text)).length >= 2);
-    for (const sel of selects) {
-      const opts = [...sel.options].filter((o) => isPeriod(o.text));
+    const periodSelects = () => [...document.querySelectorAll('select')].filter((s) => visible(s) && [...s.options].filter((o) => isPeriod(o.text)).length >= 1);
+    const selects = periodSelects();
+    const periodOpts = (sel) => [...sel.options].filter((o) => isPeriod(o.text));
+    if (selects.length >= 2) {
+      // Year menu + month menu (Canadian Tire): every month of every year. The month
+      // list changes with the year, so it is read again after each year is picked.
+      const [outer, inner] = selects;
+      const years = periodOpts(outer).map((o) => ({ value: o.value, text: o.text }));
+      for (let y = 0; y < years.length; y++) {
+        setSelect(outer, years[y].value);
+        await sleep(2000);
+        const innerSel = periodSelects()[1] || inner;
+        const months = periodOpts(innerSel).map((o) => ({ value: o.value, text: o.text }));
+        for (let m = 0; m < months.length; m++) {
+          await progress(`${years[y].text.slice(-4)} ${m + 1}/${months.length}`);
+          setSelect(periodSelects()[1] || innerSel, months[m].value);
+          total += await afterPick(`${years[y].text} ${months[m].text}`);
+        }
+      }
+    } else if (selects.length === 1) {
+      const opts = periodOpts(selects[0]);
       for (let i = 0; i < opts.length; i++) {
         await progress(`${i + 1}/${opts.length}`);
-        setSelect(sel, opts[i].value);
+        setSelect(selects[0], opts[i].value);
         total += await afterPick(opts[i].text);
       }
     }
