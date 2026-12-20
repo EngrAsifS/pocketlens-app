@@ -682,7 +682,7 @@ def check_coverage(name, items, rows, review):
         ps, pe = to_date(a.get("period_start")), to_date(a.get("period_end"))
         if pe and rel.lower().endswith(".pdf"):
             ps = ps or pe.replace(day=1)
-            spans.append((ps, pe, rel))
+            spans.append((ps, pe, rel, a.get("opening_balance"), a.get("closing_balance")))
             for mo in months_between(ps.isoformat()[:7], pe.isoformat()[:7]):
                 covered.add(mo)
                 files_by_month.setdefault(mo, set()).add(rel)
@@ -690,8 +690,13 @@ def check_coverage(name, items, rows, review):
             files_by_month.setdefault(d[:7], set()).add(rel)
     # Statement gaps: the next statement should start within a few days of the previous end.
     spans.sort()
-    for (s1, e1, r1), (s2, e2, r2) in zip(spans, spans[1:]):
+    for (s1, e1, r1, _, c1), (s2, e2, r2, o2, _) in zip(spans, spans[1:]):
         if (s2 - e1).days > 5:
+            if c1 == 0 and o2 == 0:
+                # $0 balance on both sides: banks issue no statement for a month with no activity.
+                for mo in months_between(e1.isoformat()[:7], s2.isoformat()[:7]):
+                    covered.add(mo)
+                continue
             review.append(f"MISSING STATEMENT: {name} has no statement between {e1} ({r1}) and {s2} ({r2})")
     counts = {}
     for d, _, _ in rows:
