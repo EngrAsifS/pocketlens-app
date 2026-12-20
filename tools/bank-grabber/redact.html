@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PocketLens: redact statements</title>
+<style>
+  body { font: 14px system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; color: #111; }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .muted { color: #666; }
+  textarea { width: 100%; height: 90px; font: 13px ui-monospace, monospace; }
+  button, label.btn { display: inline-block; padding: 8px 14px; border-radius: 6px; border: 1px solid #0f766e; background: #0f766e; color: #fff; cursor: pointer; margin: 6px 6px 6px 0; }
+  button.secondary { background: #fff; color: #0f766e; }
+  input[type=file] { display: none; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 13px; }
+  th, td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; }
+  td.n { text-align: right; }
+  tr.file { cursor: pointer; } tr.file:hover { background: #f3f4f6; }
+  pre { background: #f3f4f6; padding: 10px; border-radius: 6px; max-height: 420px; overflow: auto; font-size: 12px; white-space: pre; }
+  #status { margin: 8px 0; font-weight: 600; }
+</style>
+</head>
+<body>
+  <h1>Redact statements before sharing</h1>
+  <p class="muted">Everything here runs on your computer, and nothing is uploaded. It reads your statement PDFs and CSVs and removes addresses, account, card and transit numbers, SIN, phone numbers, emails and any words you list below. It keeps dates, merchants, amounts and balances, and saves one text file per bank to <b>Downloads/PocketLens/redacted/</b>. Check the preview, then send those files to Claude.</p>
+
+  <h3>1. Words to remove</h3>
+  <p class="muted">Your name (each spelling), street, city, employer, family names. One per line. These are saved only in this browser.</p>
+  <textarea id="words" placeholder="Jane Doe&#10;Doe&#10;Maple Street&#10;Mississauga"></textarea>
+
+  <h3>2. Pick your statements</h3>
+  <label class="btn">Choose the PocketLens folder<input type="file" id="folder" webkitdirectory multiple></label>
+  <label class="btn" style="background:#fff;color:#0f766e">Or choose files<input type="file" id="files" multiple accept=".pdf,.csv,.txt"></label>
+  <div id="status"></div>
+  <table id="summary" hidden>
+    <thead><tr><th>File</th><th>Bank</th><th class="n">Pages</th><th class="n">Removed</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <h3>3. Check, then save</h3>
+  <p class="muted">Click a row above to preview its redacted text. Look for anything private that's still there, add it to the word list, and choose the files again.</p>
+  <pre id="preview">(nothing yet)</pre>
+  <button id="save" disabled>Save redacted files</button>
+  <script type="module" src="redact.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 12px; color: #111; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p { margin: 4px 0 10px; color: #555; }
+  button { display: block; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid #ccc; border-radius: 6px; background: #f7f7f7; cursor: pointer; text-align: left; }
+  button.primary { background: #0f766e; color: #fff; border-color: #0f766e; }
+  label { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+  #out { white-space: pre-wrap; background: #f3f4f6; border-radius: 6px; padding: 6px; max-height: 160px; overflow: auto; font-size: 12px; }
+  .muted { color: #777; font-size: 11px; }
+</style>
+</head>
+<body>
+  <h1>PocketLens Bank Grabber</h1>
+  <p>Log in to your bank, open the statements page, then press a button. Files go to Downloads/PocketLens/.</p>
+  <label><input type="checkbox" id="auto"> Auto-save every statement or export I open</label>
+  <button id="walk" class="primary">Download every statement (all years)</button>
+  <button id="grab">Download statements on this page only</button>
+  <button id="scan">Preview what it will download</button>
+  <button id="redact">Redact statements to send Claude</button>
+  <button id="map">Save page map (to send Claude, no account data)</button>
+  <div id="out"></div>
+  <p class="muted" id="state"></p>
+  <button id="reset" class="muted">Forget saved-file history</button>
+  <script src="popup.js"></script>
+</body>
+</html>
