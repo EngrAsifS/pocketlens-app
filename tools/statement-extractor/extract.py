@@ -184,6 +184,7 @@ class LocalModel:
             body = {"model": self.model, "temperature": 0, "max_tokens": 8000, "messages": msgs,
                     # Thinking makes the model write pages of reasoning before the answer.
                     "chat_template_kwargs": {"enable_thinking": False},
+                    "reasoning_effort": "none",  # LM Studio + Gemma 4 ignore the template switch; this one works
                     "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
             data = self._post("/v1/chat/completions", body)
             msg, used = data["choices"][0]["message"], (data.get("usage") or {}).get("completion_tokens") or 0
