@@ -27,7 +27,7 @@ from redact import redact_text
 # Talk to the local server directly, never through a system/corporate proxy.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-VERSION = 2  # bump to invalidate cached results when the prompts change
+VERSION = 3  # bump to invalidate cached results when the prompts change
 
 # Short keys: the model writes these for every transaction, so fewer tokens = faster.
 TXN = {
@@ -36,9 +36,10 @@ TXN = {
         "d": {"type": "string"},
         "desc": {"type": "string"},
         "amt": {"type": "number"},
+        "bal": {"type": ["number", "null"]},
         "acct": {"type": "string"},
     },
-    "required": ["d", "desc", "amt", "acct"],
+    "required": ["d", "desc", "amt", "bal", "acct"],
 }
 ACCOUNT = {
     "type": "object",
@@ -49,8 +50,11 @@ ACCOUNT = {
         "currency": {"type": "string"},
         "opening_balance": {"type": ["number", "null"]},
         "closing_balance": {"type": ["number", "null"]},
+        "total_in": {"type": ["number", "null"]},
+        "total_out": {"type": ["number", "null"]},
     },
-    "required": ["account_type", "account_name", "last4", "currency", "opening_balance", "closing_balance"],
+    "required": ["account_type", "account_name", "last4", "currency", "opening_balance", "closing_balance",
+                 "total_in", "total_out"],
 }
 PDF_FIRST = {
     "type": "object",
@@ -89,12 +93,18 @@ CSV_MAP = {
                  "money_out_is_negative", "day_first"],
 }
 
-RULES = """Each transaction is {"d": date, "desc": description, "amt": amount, "acct": account}.
+RULES = """Each transaction is {"d": date, "desc": description, "amt": amount, "bal": running balance, "acct": account}.
 Rules:
+- Transactions are only the itemized lines that each have their own date. The account summary box (Payments received, Purchases, Total credits, Total charges, Previous balance, New balance, SUB-TOTAL lines) is NOT a transaction.
 - d: date as YYYY-MM-DD. Statements often print only month and day: take the year from the statement period (a December transaction on a January statement is from the previous year).
-- amt from the account holder's point of view: money out (purchase, fee, interest charged, withdrawal, transfer out, payment sent) is NEGATIVE; money in (deposit, refund, credit card payment received, salary, interest earned) is POSITIVE.
+- amt from the account holder's point of view: money out (purchase, fee, interest charged, withdrawal, transfer out, payment sent) is NEGATIVE; money in (deposit, refund, salary, interest earned, government payment) is POSITIVE.
+- Credit cards: a payment to the card, a return or any other credit is POSITIVE, even when it is printed with a minus sign or CR. Every purchase, fee or interest charge is NEGATIVE.
+- Bank accounts: amounts in the Withdrawals/Debits column are NEGATIVE, amounts in the Deposits/Credits column are POSITIVE.
+- Foreign currency purchases: amt is the Canadian dollar amount in the amount column, never the foreign amount written in the description.
+- bal: the running balance printed on the same line, or null if the line shows none.
 - For credit cards use the transaction date (first date column), not the posting date.
 - desc: merchant or payee text as printed, without the dates and amount.
+- Product/item detail lines printed under a store purchase (e.g. "1 WIPER BLADE 22IN") are not transactions; only the purchase line with the store name is.
 - Never include subtotals, totals, previous/new/opening/closing balance lines, minimum payment, interest rate tables, rewards summaries or headings.
 - [ACCT ...1234] is an account or card number ending in 1234; [NUM], [ADDRESS], [PHONE], [EMAIL] are removed private details.
 - acct: the last4 of the account it belongs to when the statement covers more than one account, otherwise ""."""
@@ -105,7 +115,7 @@ def pdf_first_prompt(text, hint):
 - is_statement: true for a bank, credit card, line of credit, loan or investment account statement with balances or transactions; false for anything else (letters, tax slips, terms, the back of a statement).
 - institution: bank or company name.
 - period_start / period_end: statement period as YYYY-MM-DD (period_end = statement date if only one date is shown; period_start "" if not shown).
-- accounts: every account this statement covers (some banks put chequing and savings in one statement). For each: account_type; account_name = product name as printed (e.g. "Triangle Mastercard", "Momentum PLUS Savings", "TFSA"); last4 = last 4 digits of its account or card number from [ACCT ...1234], or ""; currency (CAD unless shown); opening_balance and closing_balance as positive numbers as printed (amount owed for credit cards and loans, market value for investments), null if not shown.
+- accounts: every account this statement covers (some banks put chequing and savings in one statement). For each: account_type; account_name = product name as printed (e.g. "Triangle Mastercard", "Momentum PLUS Savings", "TFSA"); last4 = last 4 digits of its account or card number from [ACCT ...1234], or ""; currency (CAD unless shown); opening_balance and closing_balance exactly as printed on this page next to labels like "Previous balance", "Balance from your last statement", "Opening balance" and "New balance", "Closing balance" (amount owed for credit cards and loans, market value for investments; use 0 if printed $0.00), null if not shown; total_in = the printed total of payments/credits/deposits for the period and total_out = the printed total of purchases/charges/withdrawals (both positive, null if not shown).
 - transactions: every transaction on this page.
 {RULES}
 
@@ -183,8 +193,8 @@ class LocalModel:
         else:
             body = {"model": self.model, "temperature": 0, "max_tokens": 8000, "messages": msgs,
                     # Thinking makes the model write pages of reasoning before the answer.
-                    "chat_template_kwargs": {"enable_thinking": False},
-                    "reasoning_effort": "none",  # LM Studio + Gemma 4 ignore the template switch; this one works
+                    # LM Studio ignores chat_template_kwargs for Gemma 4; reasoning_effort "none" turns it off.
+                    "chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "none",
                     "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
             data = self._post("/v1/chat/completions", body)
             msg, used = data["choices"][0]["message"], (data.get("usage") or {}).get("completion_tokens") or 0
@@ -248,7 +258,13 @@ def to_date(s, day_first=False):
 
 
 def fix_year(d, period_end):
-    """Month/day statements: a date well after the statement end belongs to the previous year."""
+    """Month/day statements: a date well after the statement end belongs to the previous year, and one
+    more than a year before it (the model guessed the year) is moved into the statement's year."""
+    if d and period_end and d < period_end - dt.timedelta(days=330):
+        try:
+            d = d.replace(year=period_end.year)
+        except ValueError:
+            return d
     if d and period_end and d > period_end + dt.timedelta(days=45):
         try:
             return d.replace(year=d.year - 1)
@@ -297,31 +313,235 @@ def read_csv_rows(path):
 
 # ---------------------------------------------------------------- readers
 
+ACCT_TOKEN = re.compile(r"\[ACCT \.\.\.(\d{4})\]")
+ACCT_LABEL = re.compile(r"account|card|acct|compte|carte", re.I)
+
+
+def acct_tokens(text):
+    """Last-4 tokens that redaction left in the text, scored (next to an account/card label, how often)."""
+    score = {}
+    lines = text.splitlines()
+    for i, l in enumerate(lines):
+        for t in ACCT_TOKEN.findall(l):
+            near = any(ACCT_LABEL.search(ACCT_TOKEN.sub("", x)) for x in lines[max(i - 1, 0):i + 1])
+            lab, n = score.get(t, (0, 0))
+            score[t] = (lab + near, n + 1)
+    return score
+
+
+def pick_last4(value, score, single):
+    """The model's last4 is only kept when those 4 digits are in the text; otherwise the closest token
+    (most trailing digits in common), or for a one-account statement the best labelled token."""
+    v = re.sub(r"\D", "", str(value or ""))
+    if not score:
+        return v[-4:]
+    best = max(score, key=lambda t: score[t])
+    if len(v) >= 4 and v[-4:] in score:
+        # A one-account statement whose pick is an unlabelled document id while a labelled number exists.
+        if single and score[v[-4:]][0] == 0 and score[best][0] > 0:
+            return best
+        return v[-4:]
+    if v:
+        def common(t):
+            n = 0
+            while n < min(len(t), len(v)) and t[-1 - n] == v[-1 - n]:
+                n += 1
+            return n
+        close = max(score, key=lambda t: (common(t), score[t]))
+        if common(close) >= 2 or not single:
+            return close if common(close) >= 2 else v[-4:]
+    # Never swap the model's number for an unlabelled token (often a document id).
+    return best if single and (not v or score[best][0] > 0) else v[-4:]
+
+
+SUMMARY_DESC = re.compile(
+    r"(total\b.*|sub-?total.*|payments?( received)?|payments?\s*/\s*credits|purchases(\s*/\s*charges)?|"
+    r"returns and other credits|cash (transactions|advances)|(other )?(fees|charges|credits)|interest( charges)?|"
+    r"(previous|new|opening|closing|statement) balance.*|balance (forward|from your last statement)|minimum payment.*)"
+    r"\s*[-+=]?", re.I)
+MONEY_RE = re.compile(r"-?\$?\s?\d{1,3}(?:,\d{3})*\.\d{2}(?:-|\s?CR\b)?", re.I)
+OPEN_LABEL = re.compile(r"previous\s*(statement\s*|account\s*)?balance|balance\s*from\s*(your\s*)?last\s*statement|opening\s*balance|balance\s*forward", re.I)
+CLOSE_LABEL = re.compile(r"new\s*(account\s*)?balance|closing\s*balance", re.I)
+
+
+def labelled_amounts(text, label):
+    out = []
+    for l in text.splitlines():
+        m = label.search(l)
+        if m:
+            for a in MONEY_RE.findall(l[m.end():])[:2]:
+                v = money(re.sub(r"\s?CR$", "-", a.strip(), flags=re.I))
+                if v is not None and v not in out:
+                    out.append(abs(v))
+    return out
+
+
+def subset(items, target, size=3):
+    """Indexes of up to `size` items whose values sum to target (to the cent), smallest set first."""
+    import itertools
+    want = round(target, 2)
+    for k in range(1, size + 1):
+        for combo in itertools.combinations(range(len(items)), k):
+            if abs(round(sum(items[i] for i in combo), 2) - want) < 0.005:
+                return combo
+    return None
+
+
+def repair(a, txns, page1):
+    """Makes a statement add up when a mechanical slip explains the difference. Each fix is applied only
+    if the statement then reconciles (or matches its printed totals) and is listed in a['repairs']."""
+    kind, notes = a.get("account_type"), []
+    owed = kind in ("credit_card", "loan", "line_of_credit")
+    ok = lambda: reconcile(kind, a.get("opening_balance"), a.get("closing_balance"), sum(t["amt"] for t in txns))
+    # 1. Summary-box lines and zero amounts are not transactions.
+    keep = [t for t in txns if t["amt"] and not SUMMARY_DESC.fullmatch(t["desc"].strip())]
+    if len(keep) < len(txns):
+        notes.append(f"dropped {len(txns) - len(keep)} summary/zero line(s)")
+        txns[:] = keep
+    # 2. Running balance: the change in balance gives each line's sign.
+    prev, flips = a.get("opening_balance"), 0
+    for t in txns:
+        bal = t.get("bal")
+        if bal is None:
+            continue
+        if prev is not None:
+            delta = round(bal - prev, 2)
+            want = -delta if owed else delta
+            if abs(abs(delta) - abs(t["amt"])) < 0.011 and want and (want > 0) != (t["amt"] > 0):
+                t["amt"], flips = -t["amt"], flips + 1
+        prev = bal
+    if flips:
+        notes.append(f"{flips} sign(s) from the running balance")
+    if ok() is True:
+        if notes:
+            a["repairs"] = notes
+        return
+    # 3-5. Candidate fixes, each tried with the model's balances and with the amounts printed next to the
+    # balance labels on page 1. The first one that makes the statement add up is kept.
+    balances = [(a.get("opening_balance"), a.get("closing_balance"))]
+    balances += [(o, c) for o in labelled_amounts(page1, OPEN_LABEL) for c in labelled_amounts(page1, CLOSE_LABEL)
+                 if (o, c) not in balances]
+    for label, fixed in candidates(txns, a.get("total_in"), a.get("total_out")):
+        total = sum(t["amt"] for t in fixed)
+        for o, c in balances:
+            if reconcile(kind, o, c, total):
+                if (o, c) != balances[0]:
+                    a["opening_balance"], a["closing_balance"] = o, c
+                    notes.append("balances re-read from page 1")
+                if label:
+                    notes.append(label)
+                txns[:] = fixed
+                a["repairs"] = notes
+                return
+    if notes:
+        a["repairs"] = notes
+    return
+
+
+ITEM_LINE = re.compile(r"^\d+\s+\S|^[A-Z0-9 ,.'/&-]{3,40}$")
+
+
+def candidates(txns, tin, tout):
+    """Ways to explain a statement that does not add up, most likely first: (label, fixed transactions)."""
+    copy = lambda: [dict(t) for t in txns]
+    yield "", txns
+    ins = round(sum(t["amt"] for t in txns if t["amt"] > 0), 2)
+    outs = round(-sum(t["amt"] for t in txns if t["amt"] < 0), 2)
+    # Item-detail lines (Canadian Tire prints the products under a store purchase) look like "1 RAINX ..."
+    # or a short all-caps product name with no city; they are tried first when lines must be dropped.
+    def order(side):
+        return sorted(range(len(side)), key=lambda i: (not ITEM_LINE.search(side[i]["desc"].strip()), i))
+    if tin is not None and tout is not None:
+        gin, gout = round(abs(tin) - ins, 2), round(abs(tout) - outs, 2)
+        # Lines on the wrong side: money in is short by exactly what money out has too much (or the reverse).
+        if abs(gin) >= 0.01 and abs(gin + gout) < 0.015:
+            t2 = copy()
+            side = [t for t in t2 if (t["amt"] < 0 if gin > 0 else t["amt"] > 0)]
+            combo = subset([abs(t["amt"]) for t in side], abs(gin)) if len(side) <= 150 else None
+            if combo:
+                for i in combo:
+                    side[i]["amt"] = -side[i]["amt"]
+                yield f"{len(combo)} sign(s) from the printed totals", t2
+        # Extra lines on one side (item details, a repeated line): drop the lines that make up the excess.
+        for gap, neg in ((gout, True), (gin, False)):
+            if gap <= -0.01:
+                t2 = copy()
+                side = [t for t in t2 if (t["amt"] < 0) == neg]
+                idx = order(side)
+                combo = subset([abs(side[i]["amt"]) for i in idx], -gap, 4) if len(side) <= 60 else None
+                if combo:
+                    drop = {id(side[idx[i]]) for i in combo}
+                    yield f"dropped {len(combo)} line(s) beyond the printed total", [t for t in t2 if id(t) not in drop]
+    # Last resort without printed totals: one or two wrong signs, or one extra line.
+    if len(txns) <= 120:
+        for i, t in enumerate(txns):
+            t2 = copy(); t2[i]["amt"] = -t2[i]["amt"]
+            yield "1 sign fixed to balance", t2
+        for i in range(len(txns)):
+            yield "1 extra line dropped to balance", [t for j, t in enumerate(copy()) if j != i]
+        if len(txns) <= 60:
+            import itertools
+            for i, j in itertools.combinations(range(len(txns)), 2):
+                t2 = copy(); t2[i]["amt"], t2[j]["amt"] = -t2[i]["amt"], -t2[j]["amt"]
+                yield "2 signs fixed to balance", t2
+
+
 def read_pdf(path, rel, model):
     import pdfplumber
     with pdfplumber.open(path) as pdf:
         pages = [squeeze(redact_text(p.extract_text(layout=True) or "")[0]) for p in pdf.pages]
-    pages = [p for p in pages if p.strip()]
+    # Near-empty pages (cover stubs, header-only backs) would be read as "page 1" and misjudged.
+    pages = [p for p in pages if len(p.strip()) >= 200] or [p for p in pages if p.strip()]
     if not pages:
         raise ValueError("no text in PDF (scanned image?)")
-    head = model.ask(pdf_first_prompt(pages[0], rel), PDF_FIRST)
-    if not head.get("is_statement", True):
-        return {"skip": "not a statement"}
+    # A notice page ("changes to your agreement") can come before the statement: try the next page.
+    for tries in range(3):
+        head = model.ask(pdf_first_prompt(pages[0], rel), PDF_FIRST)
+        has_data = head.get("transactions") or any(
+            x.get("opening_balance") is not None or x.get("closing_balance") is not None for x in head.get("accounts") or [])
+        if head.get("is_statement") is not False or has_data:
+            break
+        if tries == 2 or len(pages) == 1:
+            return {"skip": "not a statement"}
+        pages = pages[1:]
     head["accounts"] = head.get("accounts") or [{"account_type": "other", "account_name": "", "last4": ""}]
-    txns = list(head.get("transactions") or [])
-    for n, p in enumerate(pages[1:], 2):
-        txns += model.ask(pdf_page_prompt(p, head, n), PDF_PAGE).get("transactions") or []
+    score = acct_tokens(pages[0])
+    single = len(head["accounts"]) == 1
+    for a in head["accounts"]:
+        a["model_last4"] = a.get("last4", "")
+        a["last4"] = pick_last4(a.get("last4"), score, single)
+    # Each transaction's amount must be printed on the page it was read from: on pages of fine print the
+    # model sometimes invents plausible purchases (e.g. "NETFLIX 19.99") that are nowhere in the statement.
+    def on_page(t, text):
+        v = money(t.get("amt", t.get("amount")))
+        return v is not None and (f"{abs(v):,.2f}" in text or f"{abs(v):.2f}" in text)
+    txns, unseen = [], 0
+    for n, p in enumerate(pages, 1):
+        got = (head.get("transactions") or []) if n == 1 else (model.ask(pdf_page_prompt(p, head, n), PDF_PAGE).get("transactions") or [])
+        keep = [t for t in got if on_page(t, p)]
+        unseen += len(got) - len(keep)
+        txns += keep
     pend = to_date(head.get("period_end"))
     accounts = [{**a, "institution": head.get("institution", ""), "period_start": head.get("period_start", ""),
                  "period_end": head.get("period_end", ""), "transactions": [], "balances": []} for a in head["accounts"]]
+    raw = {id(a): [] for a in accounts}
     for t in txns:
         target = accounts[0]
         if len(accounts) > 1:
-            target = next((a for a in accounts if a.get("last4") and a["last4"] in str(t.get("acct", t.get("account", "")))), accounts[0])
+            acct = re.sub(r"\D", "", str(t.get("acct", t.get("account", ""))))
+            target = next((a for a in accounts if a.get("last4") and acct and (a["last4"].endswith(acct[-4:]) or acct.endswith(a["last4"]))),
+                          next((a for a in accounts if a.get("model_last4") and acct and acct.endswith(str(a["model_last4"])[-4:])), accounts[0]))
         d = fix_year(to_date(t.get("d", t.get("date"))), pend)
         amt = money(t.get("amt", t.get("amount")))
         if d and amt is not None:
-            target["transactions"].append((d.isoformat(), clean_desc(t.get("desc", t.get("description"))), round(amt, 2)))
+            raw[id(target)].append({"d": d.isoformat(), "desc": clean_desc(t.get("desc", t.get("description"))),
+                                    "amt": round(amt, 2), "bal": money(t.get("bal"))})
+    for i, a in enumerate(accounts):
+        rows = raw[id(a)]
+        repair(a, rows, pages[0])
+        if i == 0 and unseen:
+            a["repairs"] = [f"dropped {unseen} line(s) whose amount is not on the page"] + (a.get("repairs") or [])
+        a["transactions"] = [(t["d"], t["desc"], round(t["amt"], 2)) for t in rows]
     return {"accounts": accounts}
 
 
@@ -332,6 +552,10 @@ def read_csv_file(path, rel, model):
     # Same masking as PDFs: account/card numbers keep only their last 4 digits.
     sample = [[redact_text(c.strip()[:60])[0] for c in r] for r in rows[:12]]
     m = model.ask(csv_prompt(sample, rel), CSV_MAP)
+    # Same check as PDFs: a last4 must come from the file itself, not the model's guess.
+    sample_text = "\n".join(" | ".join(r) for r in sample)
+    l4 = pick_last4(m.get("last4"), acct_tokens(sample_text), True)
+    m["last4"] = l4 if l4 and (acct_tokens(sample_text) or l4 in re.sub(r"\D", " ", sample_text).split()) else ""
     if not m.get("is_transactions", True):
         return {"skip": "not a transactions file"}
     hdr = m.get("header_row", 0)
@@ -619,6 +843,8 @@ def main():
             if a.get("opening_balance") is not None or a.get("closing_balance") is not None:
                 balances.append([name, a.get("period_start", ""), a.get("period_end", ""), a.get("opening_balance"),
                                  a.get("closing_balance"), f"{total:.2f}", {True: "yes", False: "NO", None: "n/a"}[ok], rel])
+            if a.get("repairs"):
+                review.append(f"AUTO-FIXED: {rel}: {name}: {'; '.join(a['repairs'])}")
             if ok is False:
                 review.append(f"{rel}: {name} does not add up (opening {a.get('opening_balance')}, closing "
                               f"{a.get('closing_balance')}, transactions {total:.2f}). Check this statement.")
